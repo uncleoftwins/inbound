@@ -278,7 +278,7 @@
     });
 
     dom.resetFormBtn.addEventListener('click', function () {
-      resetInboundForm(false);
+      resetInboundForm(false, true);
       showToast('입력 내용을 초기화했습니다.', 'info');
     });
 
@@ -813,7 +813,7 @@
     );
 
     const keepBatch = dom.keepBatchInfo.checked;
-    resetInboundForm(keepBatch);
+    resetInboundForm(keepBatch, false);
     dom.productName.focus();
 
     syncQueue.pending.push(payload);
@@ -938,7 +938,7 @@
     }
   }
 
-  function resetInboundForm(keepBatch) {
+  function resetInboundForm(keepTypeAndVendor, isManualReset) {
     const savedPallet = dom.palletNumber.value;
     const savedType = dom.palletType.value;
     const savedTypeCustom = dom.palletTypeCustom.value;
@@ -949,15 +949,23 @@
     dom.quantity.value = '1';
     clearCustomTypeError();
 
-    if (keepBatch) {
+    // 팔레트 번호는 '자동(+1)' 체크 여부로만 독립 제어
+    if (dom.autoPalletToggle.checked) {
+      dom.palletNumber.value = computeNextPalletNumber(state.records);
+    } else if (isManualReset) {
+      dom.palletNumber.value = '';
+    } else {
       dom.palletNumber.value = savedPallet;
+    }
+
+    // 타입 · 업체 · 날짜는 '타입 · 업체 유지' 토글로 제어
+    if (keepTypeAndVendor) {
       dom.palletType.value = savedType;
       dom.palletTypeCustom.value = savedTypeCustom;
       dom.vendor.value = savedVendor;
       dom.inboundDate.value = savedDate || state.today;
       syncPalletTypeUI(false);
     } else {
-      dom.palletNumber.value = dom.autoPalletToggle.checked ? computeNextPalletNumber(state.records) : '';
       dom.palletType.value = 'N11';
       dom.palletTypeCustom.value = '';
       dom.vendor.value = '';
