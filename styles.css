@@ -1441,8 +1441,8 @@ body {
   }
 }
 
-/* ==================== PC / 와이드 브라우저 하이브리드 레이아웃 (>= 900px) ==================== */
-@media (min-width: 900px) {
+/* ==================== PC / 와이드 브라우저 하이브리드 레이아웃 (>= 768px) ==================== */
+@media (min-width: 768px) {
   .app-shell {
     max-width: 100%;
     padding-bottom: 24px;
@@ -1479,7 +1479,7 @@ body {
   /* PC 입고 작업 뷰: 좌측 고정 입력 폼 + 우측 최근 입고 실시간 테이블 2단 분할 */
   .app-main.is-work-view {
     display: grid;
-    grid-template-columns: 420px minmax(0, 1fr);
+    grid-template-columns: 360px minmax(0, 1fr);
     gap: 16px;
     align-items: start;
   }
@@ -1525,25 +1525,27 @@ body {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    overflow: hidden;
+    overflow-x: auto;
     box-shadow: var(--shadow-sm);
   }
 
   .table-head-row {
     display: grid;
-    grid-template-columns: 96px minmax(150px, 1.5fr) 115px 92px 74px minmax(100px, 1fr) 104px;
-    gap: 10px;
+    grid-template-columns: 84px minmax(110px, 1.4fr) 96px 68px 60px minmax(76px, 1fr) 92px;
+    gap: 8px;
     align-items: center;
-    padding: 10px 14px;
+    padding: 10px 12px;
     background: #f8fafc;
     border-bottom: 1px solid var(--border);
     font-size: 12px;
     font-weight: 800;
     color: var(--text-sub);
+    min-width: 620px;
   }
 
   .records-surface .history-list {
     gap: 0;
+    min-width: 620px;
   }
 
   .records-surface .history-card {
@@ -1551,7 +1553,7 @@ body {
     border-bottom: 1px solid #eef2f7;
     border-radius: 0;
     box-shadow: none;
-    padding: 9px 14px;
+    padding: 9px 12px;
   }
 
   .records-surface .history-card:last-child {
@@ -1568,8 +1570,8 @@ body {
 
   .records-surface .history-card-pc {
     display: grid;
-    grid-template-columns: 96px minmax(150px, 1.5fr) 115px 92px 74px minmax(100px, 1fr) 104px;
-    gap: 10px;
+    grid-template-columns: 84px minmax(110px, 1.4fr) 96px 68px 60px minmax(76px, 1fr) 92px;
+    gap: 8px;
     align-items: center;
     font-size: 13px;
   }
@@ -1629,5 +1631,11 @@ body {
 
   .toast {
     bottom: 24px;
+  }
+}
+
+@media (min-width: 1100px) {
+  .app-main.is-work-view {
+    grid-template-columns: 410px minmax(0, 1fr);
   }
 }
