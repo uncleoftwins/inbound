@@ -90,6 +90,7 @@
     dom.inboundForm = document.getElementById('inboundForm');
     dom.resetFormBtn = document.getElementById('resetFormBtn');
     dom.productName = document.getElementById('productName');
+    dom.productKeyboardBtn = document.getElementById('productKeyboardBtn');
     dom.palletNumber = document.getElementById('palletNumber');
     dom.autoPalletToggle = document.getElementById('autoPalletToggle');
     dom.nextPalletBtn = document.getElementById('nextPalletBtn');
@@ -282,15 +283,31 @@
       showToast('입력 내용을 초기화했습니다.', 'info');
     });
 
+    // 상품명 가상 키보드 토글 (스캔 전용 inputmode="none" <-> 직접 타이핑 "text")
+    dom.productKeyboardBtn.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+    });
+    dom.productKeyboardBtn.addEventListener('click', toggleProductKeyboard);
+    dom.productName.addEventListener('blur', function () {
+      lockProductKeyboard();
+    });
+
     // 블루투스/USB 바코드 스캐너 엔터키 흐름 지원
     dom.productName.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
         e.preventDefault();
+        lockProductKeyboard();
         if (dom.autoPalletToggle.checked && dom.palletNumber.value.trim()) {
-          dom.quantity.focus();
-          dom.quantity.select();
-        } else {
+          if (!isTouchDevice()) {
+            dom.quantity.focus();
+            dom.quantity.select();
+          } else {
+            dom.productName.blur();
+          }
+        } else if (!isTouchDevice()) {
           dom.palletNumber.focus();
+        } else {
+          dom.productName.blur();
         }
       }
     });
@@ -814,6 +831,8 @@
 
     const keepBatch = dom.keepBatchInfo.checked;
     resetInboundForm(keepBatch, false);
+    lockProductKeyboard();
+    // inputmode="none" 상태이므로 블루투스 스캐너 대기 포커스를 유지해도 모바일 가상 키보드는 열리지 않음
     dom.productName.focus();
 
     syncQueue.pending.push(payload);
@@ -1917,9 +1936,17 @@
 
     const targetEl = document.getElementById(targetId);
     if (targetEl) {
+      if (targetId === 'productName') {
+        lockProductKeyboard();
+      }
       targetEl.value = text;
       targetEl.dispatchEvent(new Event('input', { bubbles: true }));
-      targetEl.focus();
+      if (isTouchDevice()) {
+        // 모바일에서 카메라 스캔 후 가상 키보드가 올라오지 않도록 포커스 방지
+        targetEl.blur();
+      } else {
+        targetEl.focus();
+      }
     }
 
     showToast(targetLabel + ' 스캔 완료: ' + text, 'success');
@@ -1949,6 +1976,43 @@
   function setScannerError(msg) {
     dom.scannerStatusText.classList.add('is-error');
     dom.scannerStatusText.textContent = msg;
+  }
+
+  /* ======================== 상품명 가상 키보드 제어 ======================== */
+  function lockProductKeyboard() {
+    dom.productName.setAttribute('inputmode', 'none');
+    if (dom.productKeyboardBtn) {
+      dom.productKeyboardBtn.classList.remove('is-active');
+      dom.productKeyboardBtn.setAttribute('aria-pressed', 'false');
+    }
+  }
+
+  function toggleProductKeyboard() {
+    const isTypingMode = dom.productName.getAttribute('inputmode') === 'text';
+    if (isTypingMode) {
+      lockProductKeyboard();
+      dom.productName.blur();
+      return;
+    }
+
+    dom.productName.setAttribute('inputmode', 'text');
+    if (dom.productKeyboardBtn) {
+      dom.productKeyboardBtn.classList.add('is-active');
+      dom.productKeyboardBtn.setAttribute('aria-pressed', 'true');
+    }
+    // iOS Safari: 이미 포커스된 상태에서 inputmode 전환 시 blur 후 동기 focus 호출로 키보드 활성화
+    if (document.activeElement === dom.productName) {
+      dom.productName.blur();
+    }
+    dom.productName.focus();
+  }
+
+  function isTouchDevice() {
+    return (
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0
+    );
   }
 
   /* ======================== 유틸리티 ======================== */
