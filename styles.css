@@ -585,6 +585,47 @@ body {
   height: 34px;
   font-size: 13px;
   font-weight: 700;
+  min-width: 0;
+  flex: 1;
+}
+
+.scope-bar-recent {
+  flex-wrap: wrap;
+}
+
+.danger-inline-btn {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #fca5a5;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.danger-inline-btn:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #f87171;
+}
+
+.danger-inline-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+@media (max-width: 520px) {
+  .scope-bar-recent .danger-inline-btn {
+    margin-left: auto;
+  }
 }
 
 /* ======================== 컴팩트 입고 폼 ======================== */
@@ -938,7 +979,10 @@ body {
 }
 
 .primary-btn:disabled,
-.primary-inline-btn:disabled {
+.primary-inline-btn:disabled,
+.secondary-btn:disabled,
+.warn-btn:disabled,
+.danger-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -1923,6 +1967,14 @@ body {
   font-size: 13px;
   color: var(--text);
   line-height: 1.5;
+}
+
+.delete-safe-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-sub);
+  line-height: 1.45;
 }
 
 .delete-choice-stack {

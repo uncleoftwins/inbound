@@ -8,8 +8,8 @@
     <meta name="apple-mobile-web-app-title" content="물류 입고" />
     <meta name="theme-color" content="#0f172a" />
     <title>물류 입고 · 재고 관리</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=2.0.0" />
-    <link rel="stylesheet" href="./styles.css?v=2.0.0" />
+    <link rel="manifest" href="./manifest.webmanifest?v=2.0.1" />
+    <link rel="stylesheet" href="./styles.css?v=2.0.1" />
   </head>
   <body>
     <div class="app-shell">
@@ -345,9 +345,18 @@
               <button type="button" class="text-btn" id="goToHistoryBtn">전체 검색 →</button>
             </div>
 
-            <div class="scope-bar">
+            <div class="scope-bar scope-bar-recent">
               <label for="recentBatchScope">조회 차수</label>
               <select id="recentBatchScope" class="select-input scope-select"></select>
+              <button
+                type="button"
+                class="danger-inline-btn"
+                id="clearRecentBatchBtn"
+                disabled
+                title="특정 차수를 선택해야 전체 삭제할 수 있습니다."
+              >
+                차수 내역 전체 삭제
+              </button>
             </div>
 
             <div id="failedSyncBar" class="failed-sync-bar" hidden>
@@ -690,6 +699,25 @@
       </div>
     </div>
 
+    <!-- 차수 실입고 내역 전체 삭제 경고 모달 (최근 입고 탭) -->
+    <div id="deleteBatchActualsModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="deleteBatchActualsModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-head modal-head-danger">
+          <h3 id="deleteBatchActualsModalTitle">차수 입고 내역 전체 삭제</h3>
+          <button type="button" class="close-modal-btn" id="closeDeleteBatchActualsBtn" aria-label="닫기">×</button>
+        </div>
+        <div class="edit-body">
+          <p id="deleteBatchActualsInfoText" class="delete-info-text"></p>
+          <div id="deleteBatchActualsWarningBox" class="upload-error-box"></div>
+          <p class="delete-safe-note">※ 업로드된 예정 입고 리스트는 삭제되지 않고 그대로 유지됩니다.</p>
+          <div class="delete-choice-stack">
+            <button type="button" class="secondary-btn" id="cancelDeleteBatchActualsBtn">취소 (삭제 안 함)</button>
+            <button type="button" class="danger-btn" id="confirmDeleteBatchActualsBtn">해당 차수 입력 내역 전체 삭제</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 실입고 내역 수정 모달 -->
     <div id="editModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
       <div class="modal-sheet">
@@ -826,7 +854,7 @@
     <!-- 엑셀 파싱/생성 (SheetJS) & 바코드 스캔 (html5-qrcode) -->
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-    <script src="./config.js?v=2.0.0"></script>
-    <script src="./app.js?v=2.0.0"></script>
+    <script src="./config.js?v=2.0.1"></script>
+    <script src="./app.js?v=2.0.1"></script>
   </body>
 </html>

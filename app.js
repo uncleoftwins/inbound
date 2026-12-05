@@ -40,6 +40,8 @@
     editingPlanKey: null,
     isSavingPlanEdit: false,
     pendingDeleteBatchId: null,
+    pendingDeleteActualsBatchId: null,
+    isDeletingBatchActuals: false,
     parsedUpload: null,
     isUploadingPlan: false,
     openPlanBatchIds: new Set(),
@@ -153,6 +155,7 @@
     // Recent Tab
     dom.recentTodaySummary = document.getElementById('recentTodaySummary');
     dom.recentBatchScope = document.getElementById('recentBatchScope');
+    dom.clearRecentBatchBtn = document.getElementById('clearRecentBatchBtn');
     dom.failedSyncBar = document.getElementById('failedSyncBar');
     dom.failedSyncText = document.getElementById('failedSyncText');
     dom.retryFailedBtn = document.getElementById('retryFailedBtn');
@@ -222,6 +225,14 @@
     dom.deleteBatchWarningBox = document.getElementById('deleteBatchWarningBox');
     dom.deletePlanOnlyBtn = document.getElementById('deletePlanOnlyBtn');
     dom.deletePlanAndActualBtn = document.getElementById('deletePlanAndActualBtn');
+
+    // Delete Batch Actuals Modal (최근 입고 차수 전체 삭제)
+    dom.deleteBatchActualsModal = document.getElementById('deleteBatchActualsModal');
+    dom.closeDeleteBatchActualsBtn = document.getElementById('closeDeleteBatchActualsBtn');
+    dom.cancelDeleteBatchActualsBtn = document.getElementById('cancelDeleteBatchActualsBtn');
+    dom.deleteBatchActualsInfoText = document.getElementById('deleteBatchActualsInfoText');
+    dom.deleteBatchActualsWarningBox = document.getElementById('deleteBatchActualsWarningBox');
+    dom.confirmDeleteBatchActualsBtn = document.getElementById('confirmDeleteBatchActualsBtn');
 
     // Edit Actual Record Modal
     dom.editModal = document.getElementById('editModal');
@@ -466,6 +477,7 @@
       state.scopes.recent = dom.recentBatchScope.value;
       renderRecentInbound();
     });
+    dom.clearRecentBatchBtn.addEventListener('click', openDeleteBatchActualsModal);
     dom.dashboardBatchScope.addEventListener('change', function () {
       state.scopes.dashboard = dom.dashboardBatchScope.value;
       renderDashboard();
@@ -523,6 +535,14 @@
     dom.deletePlanAndActualBtn.addEventListener('click', function () {
       executeDeletePlanBatch(true);
     });
+
+    // 최근 입고 차수 내역 전체 삭제 경고 모달
+    dom.closeDeleteBatchActualsBtn.addEventListener('click', closeDeleteBatchActualsModal);
+    dom.cancelDeleteBatchActualsBtn.addEventListener('click', closeDeleteBatchActualsModal);
+    dom.deleteBatchActualsModal.addEventListener('click', function (e) {
+      if (e.target === dom.deleteBatchActualsModal) closeDeleteBatchActualsModal();
+    });
+    dom.confirmDeleteBatchActualsBtn.addEventListener('click', executeDeleteBatchActuals);
 
     // 실입고 수정 모달 & 액션 위임
     dom.closeEditModalBtn.addEventListener('click', closeEditModal);
@@ -2579,6 +2599,243 @@
     };
   }
 
+  /* ======================== 최근 입고 차수 실입고 전체 삭제 ======================== */
+  function resolveDeletableRecentBatchId() {
+    const scopeVal = state.scopes.recent || SCOPE_CURRENT;
+    if (scopeVal === SCOPE_ALL || scopeVal === SCOPE_LEGACY) return '';
+    if (scopeVal === SCOPE_CURRENT) {
+      if (state.activeBatchId && findBatchById(state.activeBatchId)) {
+        return state.activeBatchId;
+      }
+      return '';
+    }
+    return findBatchById(scopeVal) ? scopeVal : '';
+  }
+
+  function getBatchActualRecords(batchId) {
+    if (!batchId) return [];
+    return state.records.filter(function (r) {
+      return r.batchId === batchId;
+    });
+  }
+
+  function countInFlightOrPendingForBatch(batchId) {
+    if (!batchId) return 0;
+    let count = 0;
+    syncQueue.pending.forEach(function (item) {
+      if (item.batchId === batchId) count += 1;
+    });
+    syncQueue.inFlight.forEach(function (item) {
+      if (item.batchId === batchId) count += 1;
+    });
+    return count;
+  }
+
+  function updateClearRecentBatchBtnState() {
+    if (!dom.clearRecentBatchBtn) return;
+    const targetBatchId = resolveDeletableRecentBatchId();
+    const targetRecords = targetBatchId ? getBatchActualRecords(targetBatchId) : [];
+    const canDeleteAll = Boolean(targetBatchId && targetRecords.length > 0 && !state.isDeletingBatchActuals);
+
+    dom.clearRecentBatchBtn.disabled = !canDeleteAll;
+    if (!targetBatchId) {
+      dom.clearRecentBatchBtn.title = '특정 차수를 선택해야 전체 삭제할 수 있습니다.';
+    } else if (targetRecords.length === 0) {
+      dom.clearRecentBatchBtn.title = '선택된 차수에 삭제할 입고 내역이 없습니다.';
+    } else {
+      dom.clearRecentBatchBtn.title =
+        '선택된 차수의 입력된 입고 내역 ' + formatNumber(targetRecords.length) + '건을 전체 삭제합니다.';
+    }
+  }
+
+  function openDeleteBatchActualsModal() {
+    const targetBatchId = resolveDeletableRecentBatchId();
+    if (!targetBatchId) {
+      showToast('특정 차수를 선택해야 전체 삭제할 수 있습니다.', 'error');
+      return;
+    }
+
+    const batch = findBatchById(targetBatchId);
+    if (!batch) {
+      showToast('선택된 차수 정보를 찾을 수 없습니다.', 'error');
+      return;
+    }
+
+    const batchRecords = getBatchActualRecords(targetBatchId);
+    if (batchRecords.length === 0) {
+      showToast('선택된 차수에 삭제할 입고 내역이 없습니다.', 'info');
+      return;
+    }
+
+    const inFlightCount = countInFlightOrPendingForBatch(targetBatchId);
+    if (inFlightCount > 0) {
+      showToast(
+        '시트에 저장 중인 항목(' + formatNumber(inFlightCount) + '건)이 완료된 후 다시 시도해 주세요.',
+        'error'
+      );
+      return;
+    }
+
+    const totalQty = batchRecords.reduce(function (sum, r) {
+      return sum + (Number(r.quantity) || 0);
+    }, 0);
+    const palletSet = new Set();
+    let failedCount = 0;
+    batchRecords.forEach(function (r) {
+      if (r.palletNumber) palletSet.add(r.palletNumber);
+      if (r.syncStatus === 'failed') failedCount += 1;
+    });
+    const syncedCount = batchRecords.length - failedCount;
+
+    state.pendingDeleteActualsBatchId = targetBatchId;
+    dom.deleteBatchActualsInfoText.textContent =
+      formatBatchLabel(batch) + ' 차수에 입력된 실입고 내역을 전체 삭제합니다.';
+
+    let warningText =
+      '⚠️ 삭제 대상: 총 ' +
+      formatNumber(batchRecords.length) +
+      '건 · 합계 ' +
+      formatNumber(totalQty) +
+      '개 · 팔레트 ' +
+      formatNumber(palletSet.size) +
+      '개';
+    if (failedCount > 0) {
+      warningText +=
+        '\n(시트 저장 완료 ' +
+        formatNumber(syncedCount) +
+        '건 + 저장 실패 대기 ' +
+        formatNumber(failedCount) +
+        '건)';
+    }
+    warningText +=
+      '\n\n삭제된 입고 내역은 복구할 수 없으며, 시트(입고내역)에서 즉시 영구 삭제됩니다.';
+    dom.deleteBatchActualsWarningBox.textContent = warningText;
+
+    dom.confirmDeleteBatchActualsBtn.disabled = false;
+    dom.confirmDeleteBatchActualsBtn.textContent = '해당 차수 입력 내역 전체 삭제';
+    dom.cancelDeleteBatchActualsBtn.disabled = false;
+    dom.closeDeleteBatchActualsBtn.disabled = false;
+    dom.deleteBatchActualsModal.hidden = false;
+  }
+
+  function closeDeleteBatchActualsModal() {
+    if (state.isDeletingBatchActuals) return;
+    state.pendingDeleteActualsBatchId = null;
+    dom.deleteBatchActualsModal.hidden = true;
+  }
+
+  async function executeDeleteBatchActuals() {
+    if (state.isDeletingBatchActuals) return;
+    const batchId = state.pendingDeleteActualsBatchId;
+    if (!batchId) return;
+
+    const batch = findBatchById(batchId);
+    const batchRecords = getBatchActualRecords(batchId);
+    if (!batch || batchRecords.length === 0) {
+      closeDeleteBatchActualsModal();
+      showToast('삭제할 입고 내역이 없습니다.', 'info');
+      return;
+    }
+
+    const inFlightCount = countInFlightOrPendingForBatch(batchId);
+    if (inFlightCount > 0) {
+      showToast(
+        '시트에 저장 중인 항목(' + formatNumber(inFlightCount) + '건)이 완료된 후 다시 시도해 주세요.',
+        'error'
+      );
+      return;
+    }
+
+    const totalQty = batchRecords.reduce(function (sum, r) {
+      return sum + (Number(r.quantity) || 0);
+    }, 0);
+    const syncedCount = batchRecords.filter(function (r) {
+      return r.syncStatus !== 'failed';
+    }).length;
+    const failedCount = batchRecords.length - syncedCount;
+
+    const doubleCheck = window.confirm(
+      '[' +
+        formatBatchLabel(batch) +
+        ']\n\n' +
+        '입력된 실입고 내역 ' +
+        formatNumber(batchRecords.length) +
+        '건(총 ' +
+        formatNumber(totalQty) +
+        '개)을 정말로 모두 영구 삭제할까요?\n' +
+        '이 작업은 되돌릴 수 없습니다.'
+    );
+    if (!doubleCheck) return;
+
+    if (syncedCount === 0) {
+      syncQueue.failed = syncQueue.failed.filter(function (f) {
+        return f.batchId !== batchId;
+      });
+      state.records = state.records.filter(function (r) {
+        return !(r.batchId === batchId && r.syncStatus === 'failed');
+      });
+      rebuildLocalMeta();
+      updateQueueIndicators();
+      renderAllViews();
+      closeDeleteBatchActualsModal();
+      showToast('해당 차수의 저장 실패 대기 항목 ' + formatNumber(failedCount) + '건을 모두 삭제했습니다.', 'success');
+      return;
+    }
+
+    if (!state.apiUrl) {
+      openSettingsModal();
+      return;
+    }
+
+    state.isDeletingBatchActuals = true;
+    dom.confirmDeleteBatchActualsBtn.disabled = true;
+    dom.confirmDeleteBatchActualsBtn.textContent = '삭제 중...';
+    dom.cancelDeleteBatchActualsBtn.disabled = true;
+    dom.closeDeleteBatchActualsBtn.disabled = true;
+    updateClearRecentBatchBtnState();
+
+    try {
+      const res = await fetchJsonPost(state.apiUrl, {
+        action: 'deleteBatchActualRecords',
+        batchId: batchId,
+      });
+
+      syncQueue.failed = syncQueue.failed.filter(function (f) {
+        return f.batchId !== batchId;
+      });
+      state.records = state.records.filter(function (r) {
+        return !(r.batchId === batchId && r.syncStatus === 'failed');
+      });
+
+      if (res && res.appData) {
+        applyServerData(res.appData);
+      } else {
+        state.records = state.records.filter(function (r) {
+          return r.batchId !== batchId;
+        });
+        rebuildLocalMeta();
+        updateQueueIndicators();
+        renderAllViews();
+      }
+
+      const deletedServerRows = res && typeof res.deletedActualRows === 'number' ? res.deletedActualRows : syncedCount;
+      const totalDeleted = deletedServerRows + failedCount;
+
+      state.isDeletingBatchActuals = false;
+      closeDeleteBatchActualsModal();
+      showToast('차수 실입고 내역 ' + formatNumber(totalDeleted) + '건을 전체 삭제했습니다.', 'success');
+    } catch (err) {
+      showToast('차수 내역 전체 삭제 실패: ' + extractErrorMessage(err), 'error');
+    } finally {
+      state.isDeletingBatchActuals = false;
+      dom.confirmDeleteBatchActualsBtn.disabled = false;
+      dom.confirmDeleteBatchActualsBtn.textContent = '해당 차수 입력 내역 전체 삭제';
+      dom.cancelDeleteBatchActualsBtn.disabled = false;
+      dom.closeDeleteBatchActualsBtn.disabled = false;
+      updateClearRecentBatchBtnState();
+    }
+  }
+
   /* ======================== 자동완성 & 최근 입고 ======================== */
   function addRecordToMeta(r) {
     if (r.vendor && state.meta.vendors.indexOf(r.vendor) === -1) {
@@ -2631,6 +2888,8 @@
 
     dom.recentTodaySummary.textContent =
       '조회 차수 ' + formatNumber(scoped.length) + '건 · 합계 ' + formatNumber(totalQty) + '개';
+
+    updateClearRecentBatchBtnState();
 
     if (syncQueue.failed.length > 0) {
       dom.failedSyncBar.hidden = false;
