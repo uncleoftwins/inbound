@@ -3,17 +3,32 @@
 
   const STORAGE_KEY_API = 'wms_gas_api_url';
   const STORAGE_KEY_AUTO_PALLET = 'wms_auto_pallet_v1';
+  const STORAGE_KEY_ACTIVE_BATCH = 'wms_active_batch_id_v2';
   const PRESET_PALLET_TYPES = ['N11', 'EL18', 'EL19', '11A', '18F'];
+
+  const SCOPE_CURRENT = '__CURRENT__';
+  const SCOPE_ALL = '__ALL__';
+  const SCOPE_LEGACY = '__LEGACY__';
 
   const state = {
     apiUrl: '',
     today: getLocalKstToday(),
     records: [],
+    planItems: [],
+    batches: [],
     meta: {
       vendors: [],
       pallets: [],
       palletTypes: [],
       products: [],
+    },
+    activeBatchId: '',
+    gateFilter: 'active',
+    progressFilter: 'all',
+    scopes: {
+      recent: SCOPE_CURRENT,
+      dashboard: SCOPE_CURRENT,
+      history: SCOPE_CURRENT,
     },
     groupMode: 'pallet',
     activeTab: 'inbound',
@@ -22,6 +37,12 @@
     uidSeq: 0,
     editingUid: null,
     isSavingEdit: false,
+    editingPlanKey: null,
+    isSavingPlanEdit: false,
+    pendingDeleteBatchId: null,
+    parsedUpload: null,
+    isUploadingPlan: false,
+    openPlanBatchIds: new Set(),
   };
 
   const syncQueue = {
@@ -50,6 +71,7 @@
     bindEvents();
     state.apiUrl = resolveInitialApiUrl();
     restoreAutoPalletPref();
+    state.activeBatchId = loadSavedActiveBatchId();
     setTodayDate();
     syncPalletTypeUI(false);
     syncEditPalletTypeUI(false);
@@ -60,9 +82,6 @@
       loadAppData(false);
     } else {
       dom.syncStatusText.textContent = 'API 주소를 설정해 주세요';
-      if (dom.autoPalletToggle.checked && !dom.palletNumber.value.trim()) {
-        applyNextPalletNumber(false);
-      }
       renderAllViews();
     }
   }
@@ -76,21 +95,44 @@
     dom.apiSetupBanner = document.getElementById('apiSetupBanner');
     dom.bannerOpenSettingsBtn = document.getElementById('bannerOpenSettingsBtn');
 
-    // Navigation & Tabs (Mobile 4탭 + PC 3탭)
+    // Navigation & Tabs
     dom.navButtons = Array.from(document.querySelectorAll('.nav-btn'));
     dom.pcNavButtons = Array.from(document.querySelectorAll('.pc-nav-btn'));
     dom.tabPanels = {
       inbound: document.getElementById('tab-inbound'),
       recent: document.getElementById('tab-recent'),
+      plan: document.getElementById('tab-plan'),
       dashboard: document.getElementById('tab-dashboard'),
       history: document.getElementById('tab-history'),
     };
 
+    // Gate & Active Batch Bar
+    dom.batchGateView = document.getElementById('batchGateView');
+    dom.goToPlanFromGateBtn = document.getElementById('goToPlanFromGateBtn');
+    dom.gateFilterButtons = Array.from(document.querySelectorAll('[data-gate-filter]'));
+    dom.gateSearchInput = document.getElementById('gateSearchInput');
+    dom.batchGateList = document.getElementById('batchGateList');
+
+    dom.inboundWorkView = document.getElementById('inboundWorkView');
+    dom.activeBatchTitle = document.getElementById('activeBatchTitle');
+    dom.activeBatchProgress = document.getElementById('activeBatchProgress');
+    dom.openPlanProgressBtn = document.getElementById('openPlanProgressBtn');
+    dom.changeBatchBtn = document.getElementById('changeBatchBtn');
+
     // Inbound Form
     dom.inboundForm = document.getElementById('inboundForm');
     dom.resetFormBtn = document.getElementById('resetFormBtn');
-    dom.productName = document.getElementById('productName');
+    dom.barcodeInput = document.getElementById('barcodeInput');
     dom.productKeyboardBtn = document.getElementById('productKeyboardBtn');
+    dom.planBarcodeSuggestions = document.getElementById('planBarcodeSuggestions');
+    dom.barcodeMatchBar = document.getElementById('barcodeMatchBar');
+    dom.matchProductName = document.getElementById('matchProductName');
+    dom.matchQtyStats = document.getElementById('matchQtyStats');
+    dom.fillRemainingQtyBtn = document.getElementById('fillRemainingQtyBtn');
+    dom.exceptionProductWrap = document.getElementById('exceptionProductWrap');
+    dom.exceptionProductName = document.getElementById('exceptionProductName');
+    dom.exceptionProductError = document.getElementById('exceptionProductError');
+
     dom.palletNumber = document.getElementById('palletNumber');
     dom.autoPalletToggle = document.getElementById('autoPalletToggle');
     dom.nextPalletBtn = document.getElementById('nextPalletBtn');
@@ -107,17 +149,35 @@
     dom.productSuggestions = document.getElementById('productSuggestions');
     dom.palletSuggestions = document.getElementById('palletSuggestions');
     dom.vendorSuggestions = document.getElementById('vendorSuggestions');
-    dom.recentVendorChips = document.getElementById('recentVendorChips');
 
     // Recent Tab
     dom.recentTodaySummary = document.getElementById('recentTodaySummary');
+    dom.recentBatchScope = document.getElementById('recentBatchScope');
     dom.failedSyncBar = document.getElementById('failedSyncBar');
     dom.failedSyncText = document.getElementById('failedSyncText');
     dom.retryFailedBtn = document.getElementById('retryFailedBtn');
     dom.recentInboundList = document.getElementById('recentInboundList');
     dom.goToHistoryBtn = document.getElementById('goToHistoryBtn');
 
+    // PC Plan Tab
+    dom.downloadTemplateBtn = document.getElementById('downloadTemplateBtn');
+    dom.excelDropzone = document.getElementById('excelDropzone');
+    dom.excelFileInput = document.getElementById('excelFileInput');
+    dom.uploadErrorBox = document.getElementById('uploadErrorBox');
+    dom.uploadPreviewPanel = document.getElementById('uploadPreviewPanel');
+    dom.uploadPreviewTitle = document.getElementById('uploadPreviewTitle');
+    dom.uploadSummaryText = document.getElementById('uploadSummaryText');
+    dom.uploadBatchPreviewChips = document.getElementById('uploadBatchPreviewChips');
+    dom.uploadPreviewTableBody = document.getElementById('uploadPreviewTableBody');
+    dom.cancelUploadBtn = document.getElementById('cancelUploadBtn');
+    dom.confirmUploadBtn = document.getElementById('confirmUploadBtn');
+    dom.planManageSummary = document.getElementById('planManageSummary');
+    dom.planStatusFilter = document.getElementById('planStatusFilter');
+    dom.planSearchInput = document.getElementById('planSearchInput');
+    dom.planBatchList = document.getElementById('planBatchList');
+
     // Dashboard
+    dom.dashboardBatchScope = document.getElementById('dashboardBatchScope');
     dom.kpiTotalQty = document.getElementById('kpiTotalQty');
     dom.kpiRecordCount = document.getElementById('kpiRecordCount');
     dom.kpiPalletCount = document.getElementById('kpiPalletCount');
@@ -130,16 +190,45 @@
     dom.dashboardList = document.getElementById('dashboardList');
 
     // History & Search
+    dom.historyBatchScope = document.getElementById('historyBatchScope');
     dom.historySearch = document.getElementById('historySearch');
     dom.clearSearchBtn = document.getElementById('clearSearchBtn');
     dom.historySummaryText = document.getElementById('historySummaryText');
     dom.historyList = document.getElementById('historyList');
 
-    // Edit Modal
+    // Plan Progress Modal
+    dom.planProgressModal = document.getElementById('planProgressModal');
+    dom.planProgressModalTitle = document.getElementById('planProgressModalTitle');
+    dom.closePlanProgressBtn = document.getElementById('closePlanProgressBtn');
+    dom.progressModalSummary = document.getElementById('progressModalSummary');
+    dom.progressFilterButtons = Array.from(document.querySelectorAll('[data-progress-filter]'));
+    dom.planProgressItemList = document.getElementById('planProgressItemList');
+
+    // Edit Plan Item Modal
+    dom.editPlanItemModal = document.getElementById('editPlanItemModal');
+    dom.closeEditPlanItemBtn = document.getElementById('closeEditPlanItemBtn');
+    dom.cancelEditPlanItemBtn = document.getElementById('cancelEditPlanItemBtn');
+    dom.editPlanItemForm = document.getElementById('editPlanItemForm');
+    dom.editPlanBarcode = document.getElementById('editPlanBarcode');
+    dom.editPlanProductName = document.getElementById('editPlanProductName');
+    dom.editPlanQty = document.getElementById('editPlanQty');
+    dom.saveEditPlanItemBtn = document.getElementById('saveEditPlanItemBtn');
+
+    // Delete Batch Modal
+    dom.deleteBatchModal = document.getElementById('deleteBatchModal');
+    dom.closeDeleteBatchBtn = document.getElementById('closeDeleteBatchBtn');
+    dom.cancelDeleteBatchBtn = document.getElementById('cancelDeleteBatchBtn');
+    dom.deleteBatchInfoText = document.getElementById('deleteBatchInfoText');
+    dom.deleteBatchWarningBox = document.getElementById('deleteBatchWarningBox');
+    dom.deletePlanOnlyBtn = document.getElementById('deletePlanOnlyBtn');
+    dom.deletePlanAndActualBtn = document.getElementById('deletePlanAndActualBtn');
+
+    // Edit Actual Record Modal
     dom.editModal = document.getElementById('editModal');
     dom.closeEditModalBtn = document.getElementById('closeEditModalBtn');
     dom.cancelEditBtn = document.getElementById('cancelEditBtn');
     dom.editForm = document.getElementById('editForm');
+    dom.editBarcode = document.getElementById('editBarcode');
     dom.editProductName = document.getElementById('editProductName');
     dom.editPalletNumber = document.getElementById('editPalletNumber');
     dom.editPalletType = document.getElementById('editPalletType');
@@ -173,14 +262,13 @@
   }
 
   function bindEvents() {
-    // 모바일 탭 전환
+    // 탭 전환
     dom.navButtons.forEach(function (btn) {
       btn.addEventListener('click', function () {
         switchTab(btn.dataset.tab);
       });
     });
 
-    // PC 상단 탭 전환
     dom.pcNavButtons.forEach(function (btn) {
       btn.addEventListener('click', function () {
         switchTab(btn.dataset.pcTab);
@@ -189,6 +277,10 @@
 
     dom.goToHistoryBtn.addEventListener('click', function () {
       switchTab('history');
+    });
+
+    dom.goToPlanFromGateBtn.addEventListener('click', function () {
+      switchTab('plan');
     });
 
     dom.pendingBadge.addEventListener('click', function () {
@@ -215,7 +307,102 @@
     dom.testApiBtn.addEventListener('click', handleTestApiConnection);
     dom.saveApiBtn.addEventListener('click', handleSaveApiSettings);
 
-    // 팔레트 번호 자동 갱신 토글 & +1 버튼
+    // 게이트 필터 & 차수 선택
+    dom.gateFilterButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.gateFilter = btn.dataset.gateFilter;
+        dom.gateFilterButtons.forEach(function (b) {
+          b.classList.toggle('is-active', b.dataset.gateFilter === state.gateFilter);
+        });
+        renderBatchGate();
+      });
+    });
+
+    dom.gateSearchInput.addEventListener('input', renderBatchGate);
+
+    dom.batchGateList.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-select-batch]');
+      if (!btn) return;
+      selectActiveBatch(btn.dataset.selectBatch, true);
+    });
+
+    dom.changeBatchBtn.addEventListener('click', function () {
+      clearActiveBatch();
+      renderAllViews();
+    });
+
+    dom.openPlanProgressBtn.addEventListener('click', openPlanProgressModal);
+    dom.closePlanProgressBtn.addEventListener('click', closePlanProgressModal);
+    dom.planProgressModal.addEventListener('click', function (e) {
+      if (e.target === dom.planProgressModal) closePlanProgressModal();
+    });
+
+    dom.progressFilterButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.progressFilter = btn.dataset.progressFilter;
+        dom.progressFilterButtons.forEach(function (b) {
+          b.classList.toggle('is-active', b.dataset.progressFilter === state.progressFilter);
+        });
+        renderPlanProgressModal();
+      });
+    });
+
+    dom.planProgressItemList.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-pick-barcode]');
+      if (!btn) return;
+      dom.barcodeInput.value = btn.dataset.pickBarcode;
+      updateBarcodeMatchUI();
+      closePlanProgressModal();
+    });
+
+    // 바코드 입력 매칭 & 잔여 전량 채우기
+    dom.barcodeInput.addEventListener('input', updateBarcodeMatchUI);
+    dom.exceptionProductName.addEventListener('input', function () {
+      if (dom.exceptionProductName.value.trim()) clearExceptionProductError();
+    });
+
+    dom.fillRemainingQtyBtn.addEventListener('click', function () {
+      const rem = parseInt(dom.fillRemainingQtyBtn.dataset.remainingQty, 10);
+      if (rem > 0) {
+        dom.quantity.value = String(rem);
+        showToast('잔여 수량 ' + formatNumber(rem) + '개로 설정되었습니다.', 'info');
+      }
+    });
+
+    // 가상 키보드 토글 (스캔 전용 inputmode="none" <-> 직접 타이핑 "text")
+    dom.productKeyboardBtn.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+    });
+    dom.productKeyboardBtn.addEventListener('click', toggleProductKeyboard);
+    dom.barcodeInput.addEventListener('blur', function () {
+      lockProductKeyboard();
+    });
+
+    dom.barcodeInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        lockProductKeyboard();
+        updateBarcodeMatchUI();
+        if (!dom.exceptionProductWrap.hidden && !dom.exceptionProductName.value.trim()) {
+          dom.exceptionProductName.focus();
+          return;
+        }
+        if (dom.autoPalletToggle.checked && dom.palletNumber.value.trim()) {
+          if (!isTouchDevice()) {
+            dom.quantity.focus();
+            dom.quantity.select();
+          } else {
+            dom.barcodeInput.blur();
+          }
+        } else if (!isTouchDevice()) {
+          dom.palletNumber.focus();
+        } else {
+          dom.barcodeInput.blur();
+        }
+      }
+    });
+
+    // 팔레트 번호 자동 갱신 (+1)
     dom.autoPalletToggle.addEventListener('change', function () {
       try {
         localStorage.setItem(STORAGE_KEY_AUTO_PALLET, dom.autoPalletToggle.checked ? '1' : '0');
@@ -229,47 +416,36 @@
       applyNextPalletNumber(true);
     });
 
-    // 팔레트 타입 select 변경 ('기타' 직접 입력 토글)
+    dom.palletNumber.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        dom.quantity.focus();
+        dom.quantity.select();
+      }
+    });
+
+    // 팔레트 타입 select ('기타')
     dom.palletType.addEventListener('change', function () {
       syncPalletTypeUI(true);
     });
-
     dom.palletTypeCustom.addEventListener('input', function () {
-      if (dom.palletTypeCustom.value.trim()) {
-        clearCustomTypeError();
-      }
+      if (dom.palletTypeCustom.value.trim()) clearCustomTypeError();
     });
 
-    // 수정 모달 팔레트 타입 select 변경 ('기타' 직접 입력 토글)
+    // 수정 모달 팔레트 타입 select ('기타')
     dom.editPalletType.addEventListener('change', function () {
       syncEditPalletTypeUI(true);
     });
-
     dom.editPalletTypeCustom.addEventListener('input', function () {
-      if (dom.editPalletTypeCustom.value.trim()) {
-        clearEditCustomTypeError();
-      }
+      if (dom.editPalletTypeCustom.value.trim()) clearEditCustomTypeError();
     });
 
-    dom.closeEditModalBtn.addEventListener('click', closeEditModal);
-    dom.cancelEditBtn.addEventListener('click', closeEditModal);
-    dom.editModal.addEventListener('click', function (e) {
-      if (e.target === dom.editModal) closeEditModal();
-    });
-    dom.editForm.addEventListener('submit', handleEditFormSubmit);
-
-    // 수정 / 삭제 버튼 통합 이벤트 위임 (최근 입고 · 재고 현황 · 이력 검색)
-    [dom.recentInboundList, dom.dashboardList, dom.historyList].forEach(function (container) {
-      container.addEventListener('click', handleRecordActionClick);
-    });
-
-    // 수량 빠른 증감 버튼
+    // 수량 빠른 증감
     document.querySelectorAll('[data-qty-delta]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const delta = parseInt(btn.dataset.qtyDelta, 10) || 0;
         const current = parseInt(dom.quantity.value, 10) || 0;
-        const next = Math.max(1, current + delta);
-        dom.quantity.value = String(next);
+        dom.quantity.value = String(Math.max(1, current + delta));
       });
     });
 
@@ -283,44 +459,82 @@
       showToast('입력 내용을 초기화했습니다.', 'info');
     });
 
-    // 상품명 가상 키보드 토글 (스캔 전용 inputmode="none" <-> 직접 타이핑 "text")
-    dom.productKeyboardBtn.addEventListener('mousedown', function (e) {
-      e.preventDefault();
-    });
-    dom.productKeyboardBtn.addEventListener('click', toggleProductKeyboard);
-    dom.productName.addEventListener('blur', function () {
-      lockProductKeyboard();
-    });
-
-    // 블루투스/USB 바코드 스캐너 엔터키 흐름 지원
-    dom.productName.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        lockProductKeyboard();
-        if (dom.autoPalletToggle.checked && dom.palletNumber.value.trim()) {
-          if (!isTouchDevice()) {
-            dom.quantity.focus();
-            dom.quantity.select();
-          } else {
-            dom.productName.blur();
-          }
-        } else if (!isTouchDevice()) {
-          dom.palletNumber.focus();
-        } else {
-          dom.productName.blur();
-        }
-      }
-    });
-
-    dom.palletNumber.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        dom.quantity.focus();
-        dom.quantity.select();
-      }
-    });
-
     dom.inboundForm.addEventListener('submit', handleFormSubmit);
+
+    // 조회 차수 선택 (최근 입고 · 재고 현황 · 이력 검색)
+    dom.recentBatchScope.addEventListener('change', function () {
+      state.scopes.recent = dom.recentBatchScope.value;
+      renderRecentInbound();
+    });
+    dom.dashboardBatchScope.addEventListener('change', function () {
+      state.scopes.dashboard = dom.dashboardBatchScope.value;
+      renderDashboard();
+    });
+    dom.historyBatchScope.addEventListener('change', function () {
+      state.scopes.history = dom.historyBatchScope.value;
+      renderHistory();
+    });
+
+    // PC 입고 리스트 엑셀 업로드 & 관리
+    dom.downloadTemplateBtn.addEventListener('click', downloadSampleExcelTemplate);
+    dom.excelFileInput.addEventListener('change', function (e) {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleExcelFileSelected(file);
+    });
+
+    dom.excelDropzone.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      dom.excelDropzone.classList.add('is-dragover');
+    });
+    dom.excelDropzone.addEventListener('dragleave', function () {
+      dom.excelDropzone.classList.remove('is-dragover');
+    });
+    dom.excelDropzone.addEventListener('drop', function (e) {
+      e.preventDefault();
+      dom.excelDropzone.classList.remove('is-dragover');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) handleExcelFileSelected(file);
+    });
+
+    dom.cancelUploadBtn.addEventListener('click', clearUploadPreview);
+    dom.confirmUploadBtn.addEventListener('click', handleConfirmPlanUpload);
+
+    dom.planStatusFilter.addEventListener('change', renderPlanManagement);
+    dom.planSearchInput.addEventListener('input', renderPlanManagement);
+    dom.planBatchList.addEventListener('click', handlePlanBatchListClick);
+
+    // 입고 리스트 품목 수정 모달
+    dom.closeEditPlanItemBtn.addEventListener('click', closeEditPlanItemModal);
+    dom.cancelEditPlanItemBtn.addEventListener('click', closeEditPlanItemModal);
+    dom.editPlanItemModal.addEventListener('click', function (e) {
+      if (e.target === dom.editPlanItemModal) closeEditPlanItemModal();
+    });
+    dom.editPlanItemForm.addEventListener('submit', handleEditPlanItemSubmit);
+
+    // 차수 삭제 보호 모달
+    dom.closeDeleteBatchBtn.addEventListener('click', closeDeleteBatchModal);
+    dom.cancelDeleteBatchBtn.addEventListener('click', closeDeleteBatchModal);
+    dom.deleteBatchModal.addEventListener('click', function (e) {
+      if (e.target === dom.deleteBatchModal) closeDeleteBatchModal();
+    });
+    dom.deletePlanOnlyBtn.addEventListener('click', function () {
+      executeDeletePlanBatch(false);
+    });
+    dom.deletePlanAndActualBtn.addEventListener('click', function () {
+      executeDeletePlanBatch(true);
+    });
+
+    // 실입고 수정 모달 & 액션 위임
+    dom.closeEditModalBtn.addEventListener('click', closeEditModal);
+    dom.cancelEditBtn.addEventListener('click', closeEditModal);
+    dom.editModal.addEventListener('click', function (e) {
+      if (e.target === dom.editModal) closeEditModal();
+    });
+    dom.editForm.addEventListener('submit', handleEditFormSubmit);
+
+    [dom.recentInboundList, dom.dashboardList, dom.historyList].forEach(function (container) {
+      container.addEventListener('click', handleRecordActionClick);
+    });
 
     // 대시보드 필터 & 뷰 전환
     dom.filterPallet.addEventListener('change', renderDashboard);
@@ -346,7 +560,6 @@
       });
     });
 
-    // 그룹 카드 아코디언 이벤트 위임
     dom.dashboardList.addEventListener('click', function (e) {
       if (e.target.closest('[data-record-action]')) return;
       const summaryBtn = e.target.closest('.group-summary');
@@ -370,7 +583,7 @@
       renderHistory();
     });
 
-    // 바코드 스캔 버튼
+    // 바코드 스캐너
     document.querySelectorAll('[data-scan-target]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         openScanner(btn.dataset.scanTarget, btn.dataset.scanLabel || '바코드');
@@ -398,7 +611,1144 @@
     });
   }
 
-  /* ======================== 팔레트 번호 자동 갱신 (+1 방식) ======================== */
+  /* ======================== 작업 차수(Batch) 상태 & 진척 계산 ======================== */
+  function loadSavedActiveBatchId() {
+    try {
+      return (localStorage.getItem(STORAGE_KEY_ACTIVE_BATCH) || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveActiveBatchId(batchId) {
+    try {
+      if (batchId) localStorage.setItem(STORAGE_KEY_ACTIVE_BATCH, batchId);
+      else localStorage.removeItem(STORAGE_KEY_ACTIVE_BATCH);
+    } catch (e) {}
+  }
+
+  function findBatchById(batchId) {
+    return state.batches.find(function (b) {
+      return b.batchId === batchId;
+    });
+  }
+
+  function getPlanItemsForBatch(batchId) {
+    return state.planItems.filter(function (item) {
+      return item.batchId === batchId;
+    });
+  }
+
+  function getActualRecordsForBatch(batchId) {
+    return state.records.filter(function (r) {
+      return r.batchId === batchId;
+    });
+  }
+
+  function computeBatchStats(batch) {
+    const planItems = getPlanItemsForBatch(batch.batchId);
+    const actuals = getActualRecordsForBatch(batch.batchId);
+
+    const actualByBarcode = new Map();
+    const exceptionRecords = [];
+    let totalActualQty = 0;
+
+    actuals.forEach(function (r) {
+      const qty = Number(r.quantity) || 0;
+      totalActualQty += qty;
+      const bc = String(r.barcode || '').trim();
+      if (bc) {
+        actualByBarcode.set(bc, (actualByBarcode.get(bc) || 0) + qty);
+      }
+      if (r.inboundType === '예외') {
+        exceptionRecords.push(r);
+      }
+    });
+
+    let totalPlannedQty = 0;
+    let completedItemCount = 0;
+    const itemStats = planItems.map(function (p) {
+      const received = actualByBarcode.get(p.barcode) || 0;
+      const remaining = p.plannedQty - received;
+      totalPlannedQty += p.plannedQty;
+      if (received >= p.plannedQty && p.plannedQty > 0) completedItemCount += 1;
+      return {
+        plan: p,
+        receivedQty: received,
+        remainingQty: remaining,
+        overQty: received > p.plannedQty ? received - p.plannedQty : 0,
+        isDone: received >= p.plannedQty && p.plannedQty > 0,
+      };
+    });
+
+    const pct = totalPlannedQty > 0 ? Math.round((totalActualQty / totalPlannedQty) * 100) : 0;
+    let status = '대기';
+    if (planItems.length > 0 && completedItemCount === planItems.length) {
+      status = '완료';
+    } else if (totalActualQty > 0) {
+      status = '작업중';
+    }
+
+    return {
+      batch: batch,
+      itemCount: planItems.length,
+      completedItemCount: completedItemCount,
+      totalPlannedQty: totalPlannedQty,
+      totalActualQty: totalActualQty,
+      actualRecordCount: actuals.length,
+      exceptionCount: exceptionRecords.length,
+      exceptionRecords: exceptionRecords,
+      pct: pct,
+      isOver: totalActualQty > totalPlannedQty && totalPlannedQty > 0,
+      status: status,
+      itemStats: itemStats,
+    };
+  }
+
+  function formatBatchLabel(batch) {
+    return batch.date + ' · ' + batch.vendor + ' · ' + batch.round;
+  }
+
+  function selectActiveBatch(batchId, notify) {
+    const batch = findBatchById(batchId);
+    if (!batch) return;
+
+    state.activeBatchId = batch.batchId;
+    saveActiveBatchId(batch.batchId);
+
+    // 선택된 리스트의 날짜와 업체 자동 고정
+    dom.vendor.value = batch.vendor;
+    dom.inboundDate.value = batch.date || state.today;
+    dom.barcodeInput.value = '';
+    dom.exceptionProductName.value = '';
+    clearExceptionProductError();
+    if (dom.autoPalletToggle.checked && !dom.palletNumber.value.trim()) {
+      applyNextPalletNumber(false);
+    }
+
+    updateBarcodeMatchUI();
+    renderAllViews();
+
+    if (notify) {
+      showToast('작업 차수 로드: ' + formatBatchLabel(batch), 'success');
+    }
+  }
+
+  function clearActiveBatch() {
+    state.activeBatchId = '';
+    saveActiveBatchId('');
+    dom.barcodeInput.value = '';
+    dom.exceptionProductName.value = '';
+    updateBarcodeMatchUI();
+  }
+
+  /* ======================== 입고 리스트 선택 게이트 & 작업 화면 ======================== */
+  function renderInboundGateAndWork() {
+    const activeBatch = state.activeBatchId ? findBatchById(state.activeBatchId) : null;
+
+    if (!activeBatch) {
+      dom.batchGateView.hidden = false;
+      dom.inboundWorkView.hidden = true;
+      renderBatchGate();
+      return;
+    }
+
+    dom.batchGateView.hidden = true;
+    dom.inboundWorkView.hidden = false;
+
+    const stats = computeBatchStats(activeBatch);
+    dom.activeBatchTitle.textContent = formatBatchLabel(activeBatch);
+    dom.activeBatchProgress.textContent =
+      '입고 ' +
+      formatNumber(stats.totalActualQty) +
+      ' / 예정 ' +
+      formatNumber(stats.totalPlannedQty) +
+      '개 (' +
+      stats.pct +
+      '%) · 품목 ' +
+      stats.completedItemCount +
+      '/' +
+      stats.itemCount +
+      (stats.exceptionCount > 0 ? ' · 예외 ' + stats.exceptionCount + '건' : '');
+
+    dom.vendor.value = activeBatch.vendor;
+    if (!dom.inboundDate.value) {
+      dom.inboundDate.value = activeBatch.date || state.today;
+    }
+
+    // 현재 차수의 바코드 자동완성
+    const planItems = getPlanItemsForBatch(activeBatch.batchId);
+    dom.planBarcodeSuggestions.innerHTML = planItems
+      .map(function (p) {
+        return '<option value="' + escapeHtml(p.barcode) + '">' + escapeHtml(p.productName) + '</option>';
+      })
+      .join('');
+
+    updateBarcodeMatchUI();
+  }
+
+  function renderBatchGate() {
+    const query = dom.gateSearchInput.value.trim().toLowerCase();
+    const list = state.batches
+      .map(computeBatchStats)
+      .filter(function (s) {
+        if (state.gateFilter === 'active' && s.status === '완료') return false;
+        if (query) {
+          const text = (s.batch.date + ' ' + s.batch.vendor + ' ' + s.batch.round).toLowerCase();
+          if (text.indexOf(query) === -1) return false;
+        }
+        return true;
+      });
+
+    if (list.length === 0) {
+      dom.batchGateList.innerHTML =
+        '<div class="empty-state">' +
+        (state.batches.length === 0
+          ? '등록된 입고 리스트가 없습니다.<br/>PC 화면의 [입고 리스트] 메뉴에서 엑셀 템플릿을 먼저 업로드해 주세요.'
+          : '조건에 맞는 입고 리스트가 없습니다. [전체 차수]를 확인해 주세요.') +
+        '</div>';
+      return;
+    }
+
+    dom.batchGateList.innerHTML = list
+      .map(function (s) {
+        const statusClass =
+          s.status === '완료' ? 'badge-done' : s.status === '작업중' ? 'badge-working' : 'badge-vendor';
+        const barWidth = Math.min(100, Math.max(0, s.pct));
+        const fillClass = s.isOver ? ' is-over' : s.status === '완료' ? ' is-done' : '';
+
+        return (
+          '<button type="button" class="gate-batch-btn" data-select-batch="' + escapeHtml(s.batch.batchId) + '">' +
+          '<div class="gate-batch-top">' +
+          '<span class="gate-batch-name">' + escapeHtml(formatBatchLabel(s.batch)) + '</span>' +
+          '<span class="badge ' + statusClass + '">' + escapeHtml(s.status) + '</span>' +
+          '</div>' +
+          '<div class="gate-batch-meta">' +
+          '<span>품목 ' + s.completedItemCount + '/' + s.itemCount + '종' + (s.exceptionCount > 0 ? ' · 예외 ' + s.exceptionCount : '') + '</span>' +
+          '<strong>' + formatNumber(s.totalActualQty) + ' / ' + formatNumber(s.totalPlannedQty) + '개 (' + s.pct + '%)</strong>' +
+          '</div>' +
+          '<div class="progress-track"><div class="progress-fill' + fillClass + '" style="width:' + barWidth + '%"></div></div>' +
+          '</button>'
+        );
+      })
+      .join('');
+  }
+
+  function findMatchedPlanItem(batchId, barcode) {
+    const bc = String(barcode || '').trim();
+    if (!batchId || !bc) return null;
+    return (
+      state.planItems.find(function (p) {
+        return p.batchId === batchId && p.barcode === bc;
+      }) || null
+    );
+  }
+
+  function getReceivedQtyForBarcode(batchId, barcode) {
+    const bc = String(barcode || '').trim();
+    return state.records.reduce(function (sum, r) {
+      if (r.batchId === batchId && String(r.barcode || '').trim() === bc) {
+        return sum + (Number(r.quantity) || 0);
+      }
+      return sum;
+    }, 0);
+  }
+
+  function updateBarcodeMatchUI() {
+    const barcode = dom.barcodeInput.value.trim();
+    if (!barcode || !state.activeBatchId) {
+      dom.barcodeMatchBar.hidden = true;
+      dom.exceptionProductWrap.hidden = true;
+      dom.exceptionProductName.required = false;
+      clearExceptionProductError();
+      return;
+    }
+
+    const matched = findMatchedPlanItem(state.activeBatchId, barcode);
+
+    if (matched) {
+      const received = getReceivedQtyForBarcode(state.activeBatchId, barcode);
+      const remaining = matched.plannedQty - received;
+
+      dom.barcodeMatchBar.hidden = false;
+      dom.barcodeMatchBar.classList.remove('is-exception');
+      dom.barcodeMatchBar.classList.toggle('is-over', remaining < 0);
+
+      dom.matchProductName.textContent = matched.productName;
+      dom.matchQtyStats.textContent =
+        '예정 ' +
+        formatNumber(matched.plannedQty) +
+        ' · 기입고 ' +
+        formatNumber(received) +
+        (remaining >= 0
+          ? ' · 잔여 ' + formatNumber(remaining) + '개'
+          : ' · 초과 +' + formatNumber(Math.abs(remaining)) + '개');
+
+      if (remaining > 0) {
+        dom.fillRemainingQtyBtn.hidden = false;
+        dom.fillRemainingQtyBtn.dataset.remainingQty = String(remaining);
+        dom.fillRemainingQtyBtn.textContent = '잔여 ' + formatNumber(remaining);
+      } else {
+        dom.fillRemainingQtyBtn.hidden = true;
+      }
+
+      dom.exceptionProductWrap.hidden = true;
+      dom.exceptionProductName.required = false;
+      clearExceptionProductError();
+    } else {
+      // 미등록 바코드 -> 안 B 예외 입고 입력란 자동 표시
+      dom.barcodeMatchBar.hidden = false;
+      dom.barcodeMatchBar.classList.remove('is-over');
+      dom.barcodeMatchBar.classList.add('is-exception');
+      dom.matchProductName.textContent = '미등록 바코드 (예외 입고)';
+      dom.matchQtyStats.textContent = '입고 리스트에 없는 바코드입니다. 아래에 예외 제품명을 입력해 주세요.';
+      dom.fillRemainingQtyBtn.hidden = true;
+
+      dom.exceptionProductWrap.hidden = false;
+      dom.exceptionProductName.required = true;
+    }
+  }
+
+  function showExceptionProductError() {
+    dom.exceptionProductName.classList.add('is-invalid');
+    dom.exceptionProductError.hidden = false;
+  }
+
+  function clearExceptionProductError() {
+    dom.exceptionProductName.classList.remove('is-invalid');
+    dom.exceptionProductError.hidden = true;
+  }
+
+  /* ======================== 작업 차수 현황 모달 ======================== */
+  function openPlanProgressModal() {
+    if (!state.activeBatchId) return;
+    dom.planProgressModal.hidden = false;
+    renderPlanProgressModal();
+  }
+
+  function closePlanProgressModal() {
+    dom.planProgressModal.hidden = true;
+  }
+
+  function renderPlanProgressModal() {
+    const batch = findBatchById(state.activeBatchId);
+    if (!batch) return;
+    const stats = computeBatchStats(batch);
+
+    dom.planProgressModalTitle.textContent = formatBatchLabel(batch) + ' 현황';
+    dom.progressModalSummary.textContent =
+      '총 입고 ' +
+      formatNumber(stats.totalActualQty) +
+      ' / 예정 ' +
+      formatNumber(stats.totalPlannedQty) +
+      '개 (' +
+      stats.pct +
+      '%) · 완료 ' +
+      stats.completedItemCount +
+      '/' +
+      stats.itemCount +
+      '품목 · 예외 ' +
+      stats.exceptionCount +
+      '건';
+
+    if (state.progressFilter === 'exception') {
+      if (stats.exceptionRecords.length === 0) {
+        dom.planProgressItemList.innerHTML = '<div class="empty-state">예외 입고 내역이 없습니다.</div>';
+        return;
+      }
+      dom.planProgressItemList.innerHTML = stats.exceptionRecords
+        .map(function (r) {
+          return (
+            '<div class="progress-item-btn">' +
+            '<div class="detail-main">' +
+            '<strong>' + escapeHtml(r.productName) + '</strong>' +
+            '<span class="detail-sub">바코드: ' + escapeHtml(r.barcode || '-') + ' · 팔레트 ' + escapeHtml(r.palletNumber) + '</span>' +
+            '</div>' +
+            '<span class="badge badge-exception">예외 ' + formatNumber(r.quantity) + '개</span>' +
+            '</div>'
+          );
+        })
+        .join('');
+      return;
+    }
+
+    const filteredItems = stats.itemStats.filter(function (st) {
+      if (state.progressFilter === 'remaining') return !st.isDone;
+      if (state.progressFilter === 'done') return st.isDone;
+      return true;
+    });
+
+    if (filteredItems.length === 0) {
+      dom.planProgressItemList.innerHTML = '<div class="empty-state">해당 상태의 품목이 없습니다.</div>';
+      return;
+    }
+
+    dom.planProgressItemList.innerHTML = filteredItems
+      .map(function (st) {
+        let badgeHtml = '';
+        if (st.overQty > 0) {
+          badgeHtml = '<span class="badge badge-over">+' + formatNumber(st.overQty) + ' 초과</span>';
+        } else if (st.isDone) {
+          badgeHtml = '<span class="badge badge-done">완료</span>';
+        } else {
+          badgeHtml = '<span class="badge badge-pallet">잔여 ' + formatNumber(st.remainingQty) + '</span>';
+        }
+
+        return (
+          '<button type="button" class="progress-item-btn" data-pick-barcode="' + escapeHtml(st.plan.barcode) + '">' +
+          '<div class="detail-main">' +
+          '<strong>' + escapeHtml(st.plan.productName) + '</strong>' +
+          '<span class="detail-sub">' +
+          escapeHtml(st.plan.barcode) +
+          ' · 입고 ' + formatNumber(st.receivedQty) + ' / 예정 ' + formatNumber(st.plan.plannedQty) + '개' +
+          '</span>' +
+          '</div>' +
+          badgeHtml +
+          '</button>'
+        );
+      })
+      .join('');
+  }
+
+  /* ======================== PC 전용 엑셀 업로드 & 차수 관리 ======================== */
+  function downloadSampleExcelTemplate() {
+    if (typeof XLSX === 'undefined') {
+      showToast('엑셀 라이브러리를 불러오는 중입니다. 잠시 후 다시 시도해 주세요.', 'error');
+      return;
+    }
+
+    const today = state.today || getLocalKstToday();
+    const sampleRows = [
+      ['날짜', '바코드', '제품명', '수량', '입고업체명'],
+      [today, '8801234567890', '프리미엄 생수 2L 6입', 120, '대한물류'],
+      [today, '8809876543210', '유기농 주스 500ml 12입', 80, '대한물류'],
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet(sampleRows);
+    ws['!cols'] = [{ wch: 13 }, { wch: 18 }, { wch: 26 }, { wch: 10 }, { wch: 16 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '입고리스트');
+    XLSX.writeFile(wb, '입고리스트_템플릿_' + today + '.xlsx');
+    showToast('표준 입고 엑셀 템플릿을 다운로드했습니다.', 'success');
+  }
+
+  function handleExcelFileSelected(file) {
+    dom.uploadErrorBox.hidden = true;
+    dom.uploadPreviewPanel.hidden = true;
+    state.parsedUpload = null;
+
+    if (typeof XLSX === 'undefined') {
+      showUploadError('엑셀 파싱 라이브러리(SheetJS)를 불러오지 못했습니다. 네트워크 연결을 확인해 주세요.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function (evt) {
+      try {
+        const data = new Uint8Array(evt.target.result);
+        const wb = XLSX.read(data, { type: 'array', cellDates: false });
+        const firstSheet = wb.Sheets[wb.SheetNames[0]];
+        const matrix = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
+        processParsedExcelMatrix(matrix, file.name);
+      } catch (err) {
+        showUploadError('엑셀 파일을 읽는 중 오류가 발생했습니다: ' + extractErrorMessage(err));
+      }
+    };
+    reader.onerror = function () {
+      showUploadError('파일을 읽을 수 없습니다.');
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function processParsedExcelMatrix(matrix, fileName) {
+    if (!Array.isArray(matrix) || matrix.length < 2) {
+      showUploadError('엑셀 파일에 데이터 행이 없습니다. 첫 줄 헤더와 1개 이상의 데이터 행이 필요합니다.');
+      return;
+    }
+
+    const headerRow = matrix[0].map(function (h) {
+      return String(h || '').trim().replace(/\s+/g, '').toLowerCase();
+    });
+
+    const findCol = function (candidates) {
+      for (let i = 0; i < candidates.length; i++) {
+        const idx = headerRow.indexOf(candidates[i].toLowerCase());
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    };
+
+    const colIdx = {
+      date: findCol(['날짜', '입고날짜', '입고일', 'date']),
+      barcode: findCol(['바코드', '바코드번호', '상품바코드', 'barcode']),
+      productName: findCol(['제품명', '상품명', '품명', 'product', 'productname']),
+      qty: findCol(['수량', '예정수량', '입고수량', 'qty', 'quantity']),
+      vendor: findCol(['입고업체명', '업체명', '업체정보', '업체', '거래처', 'vendor']),
+    };
+
+    const missingCols = [];
+    if (colIdx.date === -1) missingCols.push('날짜');
+    if (colIdx.barcode === -1) missingCols.push('바코드');
+    if (colIdx.productName === -1) missingCols.push('제품명');
+    if (colIdx.qty === -1) missingCols.push('수량');
+    if (colIdx.vendor === -1) missingCols.push('입고업체명');
+
+    if (missingCols.length > 0) {
+      showUploadError(
+        '필수 열이 누락되었습니다: ' +
+          missingCols.join(', ') +
+          '\n필수 형식: [날짜, 바코드, 제품명, 수량, 입고업체명] (상단 샘플 엑셀을 참고하세요.)'
+      );
+      return;
+    }
+
+    const errors = [];
+    const groupMap = new Map();
+    let rawValidRows = 0;
+    let mergedDuplicates = 0;
+
+    for (let r = 1; r < matrix.length; r++) {
+      const row = matrix[r];
+      const rawDate = row[colIdx.date];
+      const rawBarcode = row[colIdx.barcode];
+      const rawProduct = row[colIdx.productName];
+      const rawQty = row[colIdx.qty];
+      const rawVendor = row[colIdx.vendor];
+
+      // 완전 빈 행 무시
+      if (
+        String(rawDate || '').trim() === '' &&
+        String(rawBarcode || '').trim() === '' &&
+        String(rawProduct || '').trim() === '' &&
+        String(rawQty || '').trim() === '' &&
+        String(rawVendor || '').trim() === ''
+      ) {
+        continue;
+      }
+
+      const excelRowNo = r + 1;
+      const dateStr = parseExcelDateValue(rawDate);
+      const barcode = String(rawBarcode === null || rawBarcode === undefined ? '' : rawBarcode).trim();
+      const productName = String(rawProduct === null || rawProduct === undefined ? '' : rawProduct).trim();
+      const vendor = String(rawVendor === null || rawVendor === undefined ? '' : rawVendor).trim();
+      const qtyNum = Number(String(rawQty || '').replace(/,/g, '').trim());
+
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        errors.push(excelRowNo + '행: 날짜 형식 오류 (' + rawDate + ')');
+        continue;
+      }
+      if (!barcode) {
+        errors.push(excelRowNo + '행: 바코드 누락');
+        continue;
+      }
+      if (!productName) {
+        errors.push(excelRowNo + '행: 제품명 누락 (제품명은 필수 입력 항목입니다)');
+        continue;
+      }
+      if (!vendor) {
+        errors.push(excelRowNo + '행: 입고업체명 누락');
+        continue;
+      }
+      if (!Number.isFinite(qtyNum) || qtyNum <= 0 || !Number.isInteger(qtyNum)) {
+        errors.push(excelRowNo + '행: 수량은 1 이상의 정수여야 합니다 (' + rawQty + ')');
+        continue;
+      }
+
+      rawValidRows += 1;
+      const groupKey = dateStr + '||' + vendor;
+      if (!groupMap.has(groupKey)) {
+        groupMap.set(groupKey, { date: dateStr, vendor: vendor, barcodeMap: new Map() });
+      }
+      const group = groupMap.get(groupKey);
+      const prev = group.barcodeMap.get(barcode);
+      if (prev) {
+        prev.plannedQty += qtyNum;
+        mergedDuplicates += 1;
+      } else {
+        group.barcodeMap.set(barcode, {
+          date: dateStr,
+          vendor: vendor,
+          barcode: barcode,
+          productName: productName,
+          plannedQty: qtyNum,
+        });
+      }
+    }
+
+    if (errors.length > 0) {
+      const shown = errors.slice(0, 8).join('\n');
+      const more = errors.length > 8 ? '\n...외 ' + (errors.length - 8) + '건 오류' : '';
+      showUploadError('엑셀 데이터 검증 실패:\n' + shown + more);
+      return;
+    }
+
+    if (rawValidRows === 0) {
+      showUploadError('유효한 입고 데이터 행이 없습니다.');
+      return;
+    }
+
+    // 기존 시트 기준 부여 예정 차수 계산
+    const maxRoundByKey = new Map();
+    state.batches.forEach(function (b) {
+      const k = b.date + '||' + b.vendor;
+      const prevMax = maxRoundByKey.get(k) || 0;
+      if (b.roundNumber > prevMax) maxRoundByKey.set(k, b.roundNumber);
+    });
+
+    const mergedItems = [];
+    const batchPreviews = [];
+
+    groupMap.forEach(function (group, groupKey) {
+      const nextRound = (maxRoundByKey.get(groupKey) || 0) + 1;
+      const roundLabel = nextRound + '차';
+      let groupQty = 0;
+
+      group.barcodeMap.forEach(function (item) {
+        mergedItems.push(Object.assign({ predictedRound: roundLabel }, item));
+        groupQty += item.plannedQty;
+      });
+
+      batchPreviews.push({
+        date: group.date,
+        vendor: group.vendor,
+        round: roundLabel,
+        itemCount: group.barcodeMap.size,
+        totalQty: groupQty,
+      });
+    });
+
+    state.parsedUpload = {
+      fileName: fileName,
+      rawRows: rawValidRows,
+      mergedDuplicates: mergedDuplicates,
+      items: mergedItems,
+      batchPreviews: batchPreviews,
+    };
+
+    renderUploadPreview();
+  }
+
+  function parseExcelDateValue(raw) {
+    if (typeof raw === 'number' && typeof XLSX !== 'undefined' && XLSX.SSF) {
+      const parsed = XLSX.SSF.parse_date_code(raw);
+      if (parsed && parsed.y && parsed.m && parsed.d) {
+        return (
+          String(parsed.y).padStart(4, '0') +
+          '-' +
+          String(parsed.m).padStart(2, '0') +
+          '-' +
+          String(parsed.d).padStart(2, '0')
+        );
+      }
+    }
+    const str = String(raw || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const norm = str.replace(/[./\s]/g, '-');
+    const m = norm.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+    const m8 = str.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m8) return m8[1] + '-' + m8[2] + '-' + m8[3];
+    return str;
+  }
+
+  function showUploadError(msg) {
+    dom.uploadErrorBox.textContent = msg;
+    dom.uploadErrorBox.hidden = false;
+    dom.uploadPreviewPanel.hidden = true;
+  }
+
+  function clearUploadPreview() {
+    state.parsedUpload = null;
+    dom.excelFileInput.value = '';
+    dom.uploadErrorBox.hidden = true;
+    dom.uploadPreviewPanel.hidden = true;
+  }
+
+  function renderUploadPreview() {
+    const u = state.parsedUpload;
+    if (!u) return;
+
+    dom.uploadErrorBox.hidden = true;
+    dom.uploadPreviewPanel.hidden = false;
+    dom.uploadPreviewTitle.textContent = '업로드 미리보기 · ' + u.fileName;
+    dom.uploadSummaryText.textContent =
+      '원본 ' +
+      formatNumber(u.rawRows) +
+      '행 → 중복 ' +
+      formatNumber(u.mergedDuplicates) +
+      '건 병합 → 최종 ' +
+      formatNumber(u.items.length) +
+      '품목 (' +
+      u.batchPreviews.length +
+      '개 차수 생성 예정)';
+
+    dom.uploadBatchPreviewChips.innerHTML = u.batchPreviews
+      .map(function (b) {
+        return (
+          '<span class="badge badge-working">' +
+          escapeHtml(b.date + ' · ' + b.vendor + ' · ' + b.round) +
+          ' (' + b.itemCount + '품목 / ' + formatNumber(b.totalQty) + '개)</span>'
+        );
+      })
+      .join('');
+
+    dom.uploadPreviewTableBody.innerHTML = u.items
+      .map(function (it) {
+        return (
+          '<tr>' +
+          '<td>' + escapeHtml(it.date) + '</td>' +
+          '<td>' + escapeHtml(it.vendor) + '</td>' +
+          '<td><span class="badge badge-pallet">' + escapeHtml(it.predictedRound) + '</span></td>' +
+          '<td><code>' + escapeHtml(it.barcode) + '</code></td>' +
+          '<td>' + escapeHtml(it.productName) + '</td>' +
+          '<td class="col-right"><strong>' + formatNumber(it.plannedQty) + '</strong></td>' +
+          '</tr>'
+        );
+      })
+      .join('');
+  }
+
+  async function handleConfirmPlanUpload() {
+    if (!state.parsedUpload || state.isUploadingPlan) return;
+    if (!state.apiUrl) {
+      openSettingsModal();
+      return;
+    }
+
+    state.isUploadingPlan = true;
+    dom.confirmUploadBtn.disabled = true;
+    dom.confirmUploadBtn.textContent = '업로드 중...';
+
+    try {
+      const payloadItems = state.parsedUpload.items.map(function (it) {
+        return {
+          date: it.date,
+          vendor: it.vendor,
+          barcode: it.barcode,
+          productName: it.productName,
+          plannedQty: it.plannedQty,
+        };
+      });
+
+      const res = await fetchJsonPost(state.apiUrl, {
+        action: 'uploadPlan',
+        items: payloadItems,
+      });
+
+      if (res && res.appData) {
+        applyServerData(res.appData);
+      } else {
+        await loadAppData(false);
+      }
+
+      const created = (res && res.createdBatches) || [];
+      created.forEach(function (b) {
+        state.openPlanBatchIds.add(b.batchId);
+      });
+
+      clearUploadPreview();
+      renderPlanManagement();
+      showToast(
+        '입고 리스트 업로드 완료: ' +
+          created
+            .map(function (b) {
+              return b.date + ' ' + b.vendor + ' ' + b.round;
+            })
+            .join(', '),
+        'success'
+      );
+    } catch (err) {
+      showToast('업로드 실패: ' + extractErrorMessage(err), 'error');
+    } finally {
+      state.isUploadingPlan = false;
+      dom.confirmUploadBtn.disabled = false;
+      dom.confirmUploadBtn.textContent = '시트에 업로드 확정';
+    }
+  }
+
+  function renderPlanManagement() {
+    const statusFilter = dom.planStatusFilter.value;
+    const query = dom.planSearchInput.value.trim().toLowerCase();
+
+    const batchStatsList = state.batches
+      .map(computeBatchStats)
+      .filter(function (s) {
+        if (statusFilter === 'active' && s.status === '완료') return false;
+        if (statusFilter === 'done' && s.status !== '완료') return false;
+        if (query) {
+          const baseText = (s.batch.date + ' ' + s.batch.vendor + ' ' + s.batch.round).toLowerCase();
+          const itemMatch = s.itemStats.some(function (st) {
+            return (st.plan.barcode + ' ' + st.plan.productName).toLowerCase().indexOf(query) !== -1;
+          });
+          if (baseText.indexOf(query) === -1 && !itemMatch) return false;
+        }
+        return true;
+      });
+
+    dom.planManageSummary.textContent =
+      '총 ' + formatNumber(batchStatsList.length) + '개 차수 (전체 ' + formatNumber(state.batches.length) + '개)';
+
+    if (batchStatsList.length === 0) {
+      dom.planBatchList.innerHTML =
+        '<div class="empty-state">조건에 해당하는 입고 리스트가 없습니다.</div>';
+      return;
+    }
+
+    dom.planBatchList.innerHTML = batchStatsList
+      .map(function (s, idx) {
+        const isOpen = state.openPlanBatchIds.has(s.batch.batchId) || (state.openPlanBatchIds.size === 0 && idx === 0);
+        const statusClass =
+          s.status === '완료' ? 'badge-done' : s.status === '작업중' ? 'badge-working' : 'badge-vendor';
+        const isActiveWork = s.batch.batchId === state.activeBatchId;
+
+        const rowsHtml = s.itemStats
+          .map(function (st) {
+            let statusCell = '<span class="badge badge-pallet">잔여 ' + formatNumber(st.remainingQty) + '</span>';
+            if (st.overQty > 0) statusCell = '<span class="badge badge-over">+' + formatNumber(st.overQty) + ' 초과</span>';
+            else if (st.isDone) statusCell = '<span class="badge badge-done">완료</span>';
+
+            return (
+              '<tr>' +
+              '<td><code>' + escapeHtml(st.plan.barcode) + '</code></td>' +
+              '<td><strong>' + escapeHtml(st.plan.productName) + '</strong></td>' +
+              '<td class="col-right">' + formatNumber(st.plan.plannedQty) + '</td>' +
+              '<td class="col-right">' + formatNumber(st.receivedQty) + '</td>' +
+              '<td>' + statusCell + '</td>' +
+              '<td class="col-center">' +
+              '<span class="row-actions">' +
+              '<button type="button" class="row-action-btn" data-plan-action="edit-item" data-plan-key="' + escapeHtml(st.plan._planKey) + '">수정</button>' +
+              '<button type="button" class="row-action-btn is-danger" data-plan-action="delete-item" data-plan-key="' + escapeHtml(st.plan._planKey) + '">삭제</button>' +
+              '</span>' +
+              '</td>' +
+              '</tr>'
+            );
+          })
+          .join('');
+
+        return (
+          '<div class="plan-batch-card' + (isOpen ? ' is-open' : '') + '" data-batch-id="' + escapeHtml(s.batch.batchId) + '">' +
+          '<div class="plan-batch-head" data-plan-action="toggle-batch" data-batch-id="' + escapeHtml(s.batch.batchId) + '">' +
+          '<div class="plan-batch-head-left">' +
+          '<div class="plan-batch-title-row">' +
+          '<span class="plan-batch-title">' + escapeHtml(formatBatchLabel(s.batch)) + '</span>' +
+          '<span class="badge ' + statusClass + '">' + escapeHtml(s.status) + '</span>' +
+          (isActiveWork ? '<span class="badge badge-type">현재 작업중</span>' : '') +
+          (s.exceptionCount > 0 ? '<span class="badge badge-exception">예외 ' + s.exceptionCount + '건</span>' : '') +
+          '</div>' +
+          '<div class="plan-batch-meta">' +
+          '품목 ' + s.itemCount + '종 · 입고 ' + formatNumber(s.totalActualQty) + ' / 예정 ' + formatNumber(s.totalPlannedQty) + '개 (' + s.pct + '%)' +
+          (s.batch.createdAt ? ' · 등록 ' + escapeHtml(s.batch.createdAt) : '') +
+          '</div>' +
+          '</div>' +
+          '<div class="plan-batch-head-right">' +
+          '<button type="button" class="row-action-btn is-primary" data-plan-action="start-work" data-batch-id="' + escapeHtml(s.batch.batchId) + '">작업 시작</button>' +
+          '<button type="button" class="row-action-btn is-danger" data-plan-action="delete-batch" data-batch-id="' + escapeHtml(s.batch.batchId) + '">차수 전체 삭제</button>' +
+          '</div>' +
+          '</div>' +
+          '<div class="plan-batch-body">' +
+          '<div class="plan-table-wrap">' +
+          '<table class="plan-table">' +
+          '<thead><tr><th>바코드</th><th>제품명</th><th class="col-right">예정수량</th><th class="col-right">실입고</th><th>상태</th><th class="col-center">관리</th></tr></thead>' +
+          '<tbody>' + rowsHtml + '</tbody>' +
+          '</table>' +
+          '</div>' +
+          '</div>' +
+          '</div>'
+        );
+      })
+      .join('');
+  }
+
+  function handlePlanBatchListClick(e) {
+    const actionEl = e.target.closest('[data-plan-action]');
+    if (!actionEl) return;
+
+    const action = actionEl.dataset.planAction;
+
+    if (action === 'toggle-batch') {
+      if (e.target.closest('button')) return;
+      const batchId = actionEl.dataset.batchId;
+      if (state.openPlanBatchIds.has(batchId)) state.openPlanBatchIds.delete(batchId);
+      else state.openPlanBatchIds.add(batchId);
+      const card = actionEl.closest('.plan-batch-card');
+      if (card) card.classList.toggle('is-open');
+      return;
+    }
+
+    e.stopPropagation();
+
+    if (action === 'start-work') {
+      selectActiveBatch(actionEl.dataset.batchId, true);
+      switchTab('inbound');
+      return;
+    }
+
+    if (action === 'delete-batch') {
+      openDeleteBatchModal(actionEl.dataset.batchId);
+      return;
+    }
+
+    if (action === 'edit-item') {
+      const item = findPlanItemByKey(actionEl.dataset.planKey);
+      if (item) openEditPlanItemModal(item);
+      return;
+    }
+
+    if (action === 'delete-item') {
+      const item = findPlanItemByKey(actionEl.dataset.planKey);
+      if (item) handleDeletePlanItem(item);
+    }
+  }
+
+  function findPlanItemByKey(key) {
+    return state.planItems.find(function (p) {
+      return p._planKey === key;
+    });
+  }
+
+  function openEditPlanItemModal(item) {
+    state.editingPlanKey = item._planKey;
+    dom.editPlanBarcode.value = item.barcode;
+    dom.editPlanProductName.value = item.productName;
+    dom.editPlanQty.value = String(item.plannedQty);
+    dom.saveEditPlanItemBtn.disabled = false;
+    dom.saveEditPlanItemBtn.textContent = '수정 저장';
+    dom.editPlanItemModal.hidden = false;
+  }
+
+  function closeEditPlanItemModal() {
+    state.editingPlanKey = null;
+    dom.editPlanItemModal.hidden = true;
+  }
+
+  async function handleEditPlanItemSubmit(e) {
+    e.preventDefault();
+    if (state.isSavingPlanEdit) return;
+    const item = findPlanItemByKey(state.editingPlanKey);
+    if (!item) {
+      closeEditPlanItemModal();
+      return;
+    }
+
+    const barcode = dom.editPlanBarcode.value.trim();
+    const productName = dom.editPlanProductName.value.trim();
+    const plannedQty = parseInt(dom.editPlanQty.value, 10);
+
+    if (!barcode || !productName || !Number.isInteger(plannedQty) || plannedQty < 1) {
+      showToast('바코드, 제품명, 예정 수량(1 이상)을 올바르게 입력해 주세요.', 'error');
+      return;
+    }
+
+    state.isSavingPlanEdit = true;
+    dom.saveEditPlanItemBtn.disabled = true;
+    dom.saveEditPlanItemBtn.textContent = '저장 중...';
+
+    try {
+      const res = await fetchJsonPost(state.apiUrl, {
+        action: 'updatePlanItem',
+        rowNumber: item.rowNumber || 0,
+        original: {
+          batchId: item.batchId,
+          barcode: item.barcode,
+          productName: item.productName,
+          plannedQty: item.plannedQty,
+        },
+        updated: {
+          barcode: barcode,
+          productName: productName,
+          plannedQty: plannedQty,
+        },
+      });
+      if (res && res.appData) applyServerData(res.appData);
+      closeEditPlanItemModal();
+      showToast('입고 리스트 품목을 수정했습니다.', 'success');
+    } catch (err) {
+      showToast('수정 실패: ' + extractErrorMessage(err), 'error');
+    } finally {
+      state.isSavingPlanEdit = false;
+      dom.saveEditPlanItemBtn.disabled = false;
+      dom.saveEditPlanItemBtn.textContent = '수정 저장';
+    }
+  }
+
+  async function handleDeletePlanItem(item) {
+    const received = getReceivedQtyForBarcode(item.batchId, item.barcode);
+    const warnLine =
+      received > 0 ? '\n\n⚠️ 주의: 이 품목은 이미 ' + formatNumber(received) + '개 실입고가 진행되었습니다.' : '';
+
+    const ok = window.confirm(
+      '입고 리스트에서 아래 품목을 삭제할까요?\n\n' +
+        '• 바코드: ' + item.barcode + '\n' +
+        '• 제품명: ' + item.productName + '\n' +
+        '• 예정수량: ' + formatNumber(item.plannedQty) + '개' +
+        warnLine
+    );
+    if (!ok) return;
+
+    try {
+      const res = await fetchJsonPost(state.apiUrl, {
+        action: 'deletePlanItem',
+        rowNumber: item.rowNumber || 0,
+        original: {
+          batchId: item.batchId,
+          barcode: item.barcode,
+          productName: item.productName,
+          plannedQty: item.plannedQty,
+        },
+      });
+      if (res && res.appData) applyServerData(res.appData);
+      showToast('품목을 삭제했습니다.', 'success');
+    } catch (err) {
+      showToast('삭제 실패: ' + extractErrorMessage(err), 'error');
+    }
+  }
+
+  function openDeleteBatchModal(batchId) {
+    const batch = findBatchById(batchId);
+    if (!batch) return;
+    const stats = computeBatchStats(batch);
+    state.pendingDeleteBatchId = batchId;
+
+    dom.deleteBatchInfoText.textContent =
+      formatBatchLabel(batch) + ' (예정 ' + stats.itemCount + '품목 · ' + formatNumber(stats.totalPlannedQty) + '개) 차수를 삭제합니다.';
+
+    if (stats.actualRecordCount > 0) {
+      dom.deleteBatchWarningBox.hidden = false;
+      dom.deleteBatchWarningBox.textContent =
+        '⚠️ 이 차수에 이미 실입고 내역 ' +
+        formatNumber(stats.actualRecordCount) +
+        '건(총 ' +
+        formatNumber(stats.totalActualQty) +
+        '개)이 등록되어 있습니다.\n삭제 방식을 신중히 선택해 주세요.';
+      dom.deletePlanOnlyBtn.textContent = '예정 리스트만 삭제 (실입고 보존)';
+      dom.deletePlanAndActualBtn.hidden = false;
+    } else {
+      dom.deleteBatchWarningBox.hidden = true;
+      dom.deletePlanOnlyBtn.textContent = '차수 전체 삭제';
+      dom.deletePlanAndActualBtn.hidden = true;
+    }
+
+    dom.deletePlanOnlyBtn.disabled = false;
+    dom.deletePlanAndActualBtn.disabled = false;
+    dom.deleteBatchModal.hidden = false;
+  }
+
+  function closeDeleteBatchModal() {
+    state.pendingDeleteBatchId = null;
+    dom.deleteBatchModal.hidden = true;
+  }
+
+  async function executeDeletePlanBatch(deleteActualRecords) {
+    const batchId = state.pendingDeleteBatchId;
+    if (!batchId) return;
+
+    if (deleteActualRecords) {
+      const doubleCheck = window.confirm(
+        '정말로 예정 리스트와 해당 차수의 실입고 내역까지 모두 영구 삭제할까요?'
+      );
+      if (!doubleCheck) return;
+    }
+
+    dom.deletePlanOnlyBtn.disabled = true;
+    dom.deletePlanAndActualBtn.disabled = true;
+
+    try {
+      const res = await fetchJsonPost(state.apiUrl, {
+        action: 'deletePlanBatch',
+        batchId: batchId,
+        deleteActualRecords: deleteActualRecords,
+      });
+
+      if (state.activeBatchId === batchId) {
+        clearActiveBatch();
+      }
+      if (res && res.appData) {
+        applyServerData(res.appData);
+      }
+      closeDeleteBatchModal();
+      showToast(
+        deleteActualRecords
+          ? '차수 예정 리스트 및 실입고 내역을 모두 삭제했습니다.'
+          : '차수 예정 리스트를 삭제했습니다.',
+        'success'
+      );
+    } catch (err) {
+      showToast('차수 삭제 실패: ' + extractErrorMessage(err), 'error');
+      dom.deletePlanOnlyBtn.disabled = false;
+      dom.deletePlanAndActualBtn.disabled = false;
+    }
+  }
+
+  /* ======================== 조회 차수(Scope) 관리 (최근·재고·이력 연동) ======================== */
+  function getEffectiveCurrentBatchId() {
+    if (state.activeBatchId && findBatchById(state.activeBatchId)) {
+      return state.activeBatchId;
+    }
+    return state.batches.length > 0 ? state.batches[0].batchId : '';
+  }
+
+  function populateBatchScopeSelects() {
+    const effectiveBatchId = getEffectiveCurrentBatchId();
+    const effectiveBatch = effectiveBatchId ? findBatchById(effectiveBatchId) : null;
+    const hasLegacy = state.records.some(function (r) {
+      return !r.batchId;
+    });
+
+    const currentLabel = effectiveBatch
+      ? (state.activeBatchId ? '현재 작업 차수: ' : '최신 차수: ') + formatBatchLabel(effectiveBatch)
+      : '현재 작업 차수 (전체 표시)';
+
+    const options = ['<option value="' + SCOPE_CURRENT + '">' + escapeHtml(currentLabel) + '</option>'];
+    state.batches.forEach(function (b) {
+      options.push(
+        '<option value="' + escapeHtml(b.batchId) + '">' + escapeHtml(formatBatchLabel(b)) + '</option>'
+      );
+    });
+    options.push('<option value="' + SCOPE_ALL + '">전체 차수 (누적 전체)</option>');
+    if (hasLegacy) {
+      options.push('<option value="' + SCOPE_LEGACY + '">기존 미분류 내역</option>');
+    }
+    const html = options.join('');
+
+    [
+      { el: dom.recentBatchScope, key: 'recent' },
+      { el: dom.dashboardBatchScope, key: 'dashboard' },
+      { el: dom.historyBatchScope, key: 'history' },
+    ].forEach(function (pair) {
+      const currentVal = state.scopes[pair.key] || SCOPE_CURRENT;
+      pair.el.innerHTML = html;
+      const validValues = Array.from(pair.el.options).map(function (o) {
+        return o.value;
+      });
+      if (validValues.indexOf(currentVal) !== -1) {
+        pair.el.value = currentVal;
+      } else {
+        state.scopes[pair.key] = SCOPE_CURRENT;
+        pair.el.value = SCOPE_CURRENT;
+      }
+    });
+  }
+
+  function resolveScopedRecords(scopeValue) {
+    if (scopeValue === SCOPE_ALL) return state.records;
+    if (scopeValue === SCOPE_LEGACY) {
+      return state.records.filter(function (r) {
+        return !r.batchId;
+      });
+    }
+    if (scopeValue === SCOPE_CURRENT) {
+      const targetId = getEffectiveCurrentBatchId();
+      if (!targetId) return state.records;
+      return state.records.filter(function (r) {
+        return r.batchId === targetId;
+      });
+    }
+    return state.records.filter(function (r) {
+      return r.batchId === scopeValue;
+    });
+  }
+
+  /* ======================== 팔레트 번호 자동 갱신 (+1) ======================== */
   function restoreAutoPalletPref() {
     try {
       dom.autoPalletToggle.checked = localStorage.getItem(STORAGE_KEY_AUTO_PALLET) === '1';
@@ -413,7 +1763,6 @@
     let targetSuffix = null;
     let padWidth = 3;
 
-    // 가장 최신(상단) 레코드에서 숫자 포함 팔레트 번호 패턴 감지
     for (let i = 0; i < list.length; i++) {
       const pn = String(list[i].palletNumber || '').trim();
       const m = pn.match(/^(.*?)(\d+)([^\d]*)$/);
@@ -425,9 +1774,7 @@
       }
     }
 
-    if (targetPrefix === null) {
-      return 'PLT-001';
-    }
+    if (targetPrefix === null) return 'PLT-001';
 
     const prefixLower = targetPrefix.toLowerCase();
     const suffixLower = targetSuffix.toLowerCase();
@@ -439,12 +1786,8 @@
       if (!m) continue;
       if (m[1].toLowerCase() === prefixLower && m[3].toLowerCase() === suffixLower) {
         const num = parseInt(m[2], 10);
-        if (Number.isFinite(num) && num > maxNum) {
-          maxNum = num;
-        }
-        if (m[2].length > padWidth) {
-          padWidth = m[2].length;
-        }
+        if (Number.isFinite(num) && num > maxNum) maxNum = num;
+        if (m[2].length > padWidth) padWidth = m[2].length;
       }
     }
 
@@ -508,9 +1851,9 @@
     try {
       const res = await fetchJsonGet(url, 'ping');
       if (res && res.ok) {
-        setSettingsStatus('연결 성공! (' + (res.today || '정상 응답') + ')', 'ok');
+        setSettingsStatus('연결 성공! (v' + (res.version || '1.0') + ' · ' + (res.today || '정상') + ')', 'ok');
       } else {
-        setSettingsStatus('응답 형식이 올바르지 않습니다. Code.gs가 최신 버전인지 확인해 주세요.', 'error');
+        setSettingsStatus('응답 형식이 올바르지 않습니다. Code.gs 최신 배포 여부를 확인해 주세요.', 'error');
       }
     } catch (err) {
       setSettingsStatus('연결 실패: ' + extractErrorMessage(err), 'error');
@@ -533,9 +1876,7 @@
     closeSettingsModal();
     showToast('API 주소를 저장했습니다.', 'success');
     loadAppData(true);
-    if (syncQueue.failed.length > 0) {
-      retryFailedItems();
-    }
+    if (syncQueue.failed.length > 0) retryFailedItems();
   }
 
   function setSettingsStatus(msg, kind) {
@@ -547,25 +1888,20 @@
 
   function normalizeApiUrl(raw) {
     const val = String(raw || '').trim();
-    if (!val) return '';
-    if (!/^https:\/\/script\.google\.com\//i.test(val)) return '';
+    if (!val || !/^https:\/\/script\.google\.com\//i.test(val)) return '';
     return val;
   }
 
   async function fetchJsonGet(baseUrl, action) {
     const sep = baseUrl.indexOf('?') === -1 ? '?' : '&';
     const url = baseUrl + sep + 'action=' + encodeURIComponent(action) + '&_t=' + Date.now();
-    const response = await fetch(url, {
-      method: 'GET',
-      redirect: 'follow',
-      cache: 'no-store',
-    });
+    const response = await fetch(url, { method: 'GET', redirect: 'follow', cache: 'no-store' });
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const text = await response.text();
     try {
       return JSON.parse(text);
     } catch (e) {
-      throw new Error('JSON 응답이 아닙니다. 웹 앱 배포 권한 및 최신 배포 여부를 확인하세요.');
+      throw new Error('JSON 응답이 아닙니다. Apps Script 최신 배포 및 권한을 확인하세요.');
     }
   }
 
@@ -573,9 +1909,7 @@
     const response = await fetch(baseUrl, {
       method: 'POST',
       redirect: 'follow',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payloadObj),
     });
     if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -584,7 +1918,7 @@
     try {
       data = JSON.parse(text);
     } catch (e) {
-      throw new Error('서버 응답을 해석할 수 없습니다. Apps Script 최신 배포 여부를 확인하세요.');
+      throw new Error('서버 응답을 해석할 수 없습니다. Apps Script v2.0 배포 여부를 확인하세요.');
     }
     if (!data || data.ok === false) {
       throw new Error((data && data.error) || '시트 처리에 실패했습니다.');
@@ -612,10 +1946,12 @@
 
     dom.appMain.classList.toggle('is-work-view', pcActive === 'inbound');
 
-    if (tabName === 'recent' || pcActive === 'inbound') {
+    if (tabName === 'inbound' || tabName === 'recent') {
+      renderInboundGateAndWork();
       renderRecentInbound();
-    }
-    if (tabName === 'dashboard') {
+    } else if (tabName === 'plan') {
+      renderPlanManagement();
+    } else if (tabName === 'dashboard') {
       renderDashboard();
     } else if (tabName === 'history') {
       renderHistory();
@@ -626,7 +1962,6 @@
     const isOther = dom.palletType.value === '기타';
     dom.palletTypeCustomWrap.hidden = !isOther;
     dom.palletTypeCustom.required = isOther;
-
     if (isOther) {
       if (shouldFocusCustom) {
         setTimeout(function () {
@@ -639,10 +1974,7 @@
   }
 
   function getResolvedPalletType() {
-    if (dom.palletType.value === '기타') {
-      return dom.palletTypeCustom.value.trim();
-    }
-    return dom.palletType.value;
+    return dom.palletType.value === '기타' ? dom.palletTypeCustom.value.trim() : dom.palletType.value;
   }
 
   function showCustomTypeError() {
@@ -682,9 +2014,7 @@
 
   /* ======================== 데이터 로드 및 고속 배치 저장 ======================== */
   function assignUid(rec) {
-    if (!rec._uid) {
-      rec._uid = rec.clientId || 'r_' + (++state.uidSeq);
-    }
+    if (!rec._uid) rec._uid = rec.clientId || 'r_' + (++state.uidSeq);
     return rec;
   }
 
@@ -696,9 +2026,7 @@
     try {
       const res = await fetchJsonGet(state.apiUrl, 'getData');
       applyServerData(res);
-      if (showFeedback) {
-        showToast('시트 데이터를 최신으로 동기화했습니다.', 'success');
-      }
+      if (showFeedback) showToast('시트 데이터를 최신으로 동기화했습니다.', 'success');
     } catch (err) {
       dom.syncStatusText.textContent = '동기화 실패 · ⚙ 주소 확인';
       showToast('데이터 조회 실패: ' + extractErrorMessage(err), 'error');
@@ -711,6 +2039,7 @@
   function applyServerData(res) {
     if (!res) return;
     state.today = res.today || getLocalKstToday();
+
     const serverRecords = (Array.isArray(res.records) ? res.records : []).map(function (r) {
       return assignUid(Object.assign({ syncStatus: 'synced' }, r));
     });
@@ -720,11 +2049,19 @@
     });
 
     state.records = unsyncedLocal.concat(serverRecords);
+    state.planItems = (Array.isArray(res.planItems) ? res.planItems : []).map(function (p, idx) {
+      return Object.assign({ _planKey: 'p_' + (p.rowNumber || idx) + '_' + p.barcode }, p);
+    });
+    state.batches = Array.isArray(res.batches) ? res.batches : [];
+
+    // 저장된 작업 차수가 삭제되었는지 검증 후 자동 복원/해제
+    if (state.activeBatchId && !findBatchById(state.activeBatchId)) {
+      clearActiveBatch();
+    }
+
     rebuildLocalMeta();
 
-    if (!dom.inboundDate.value) {
-      setTodayDate();
-    }
+    if (!dom.inboundDate.value) setTodayDate();
     if (dom.autoPalletToggle.checked && !dom.palletNumber.value.trim()) {
       applyNextPalletNumber(false);
     }
@@ -735,10 +2072,14 @@
   }
 
   function renderAllViews() {
-    populateAutocompleteAndFilters();
+    populateAutocomplete();
+    populateBatchScopeSelects();
+    renderInboundGateAndWork();
     renderRecentInbound();
+    if (state.activeTab === 'plan') renderPlanManagement();
     if (state.activeTab === 'dashboard') renderDashboard();
     if (state.activeTab === 'history') renderHistory();
+    if (!dom.planProgressModal.hidden) renderPlanProgressModal();
   }
 
   function handleFormSubmit(e) {
@@ -750,7 +2091,38 @@
       return;
     }
 
-    const productName = dom.productName.value.trim();
+    const activeBatch = findBatchById(state.activeBatchId);
+    if (!activeBatch) {
+      showToast('입고 리스트(차수)를 먼저 선택해 주세요.', 'error');
+      renderInboundGateAndWork();
+      return;
+    }
+
+    const barcode = dom.barcodeInput.value.trim();
+    if (!barcode) {
+      showToast('바코드를 스캔하거나 입력해 주세요.', 'error');
+      dom.barcodeInput.focus();
+      return;
+    }
+
+    const matchedPlan = findMatchedPlanItem(activeBatch.batchId, barcode);
+    let productName = '';
+    let inboundType = '정상';
+
+    if (matchedPlan) {
+      productName = matchedPlan.productName;
+      inboundType = '정상';
+    } else {
+      inboundType = '예외';
+      productName = dom.exceptionProductName.value.trim();
+      if (!productName) {
+        showExceptionProductError();
+        showToast('입고 리스트에 없는 바코드입니다. 예외 제품명을 입력해 주세요.', 'error');
+        dom.exceptionProductName.focus();
+        return;
+      }
+    }
+
     let palletNumber = dom.palletNumber.value.trim();
     if (!palletNumber && dom.autoPalletToggle.checked) {
       palletNumber = computeNextPalletNumber(state.records);
@@ -760,14 +2132,8 @@
     const selectedType = dom.palletType.value;
     const palletType = getResolvedPalletType();
     const quantity = parseInt(dom.quantity.value, 10);
-    const date = dom.inboundDate.value || state.today;
-    const vendor = dom.vendor.value.trim();
-
-    if (!productName) {
-      showToast('상품명을 입력하거나 바코드를 스캔해 주세요.', 'error');
-      dom.productName.focus();
-      return;
-    }
+    const date = dom.inboundDate.value || activeBatch.date || state.today;
+    const vendor = activeBatch.vendor;
 
     if (!palletNumber) {
       showToast('팔레트 번호를 입력하거나 자동/+1 옵션을 사용해 주세요.', 'error');
@@ -794,16 +2160,30 @@
       return;
     }
 
-    if (!date) {
-      showToast('날짜를 선택해 주세요.', 'error');
-      dom.inboundDate.focus();
-      return;
-    }
-
-    if (!vendor) {
-      showToast('업체 정보를 입력해 주세요.', 'error');
-      dom.vendor.focus();
-      return;
+    // 안 B: 예외 품목 확인 팝업
+    if (inboundType === '예외') {
+      const allowException = window.confirm(
+        '입고 리스트에 없는 예외 품목입니다.\n\n' +
+          '• 바코드: ' + barcode + '\n' +
+          '• 제품명: ' + productName + '\n' +
+          '• 수량: ' + formatNumber(quantity) + '개\n\n' +
+          '예외 입고로 등록할까요?'
+      );
+      if (!allowException) return;
+    } else {
+      // 안 B: 예정 수량 초과 입고 경고 확인 팝업
+      const received = getReceivedQtyForBarcode(activeBatch.batchId, barcode);
+      if (received + quantity > matchedPlan.plannedQty) {
+        const overQty = received + quantity - matchedPlan.plannedQty;
+        const allowOver = window.confirm(
+          '예정 수량을 초과하여 입고됩니다.\n\n' +
+            '• 제품명: ' + productName + '\n' +
+            '• 예정: ' + formatNumber(matchedPlan.plannedQty) + '개 / 기입고: ' + formatNumber(received) + '개\n' +
+            '• 이번 입고: ' + formatNumber(quantity) + '개 (총 +' + formatNumber(overQty) + '개 초과)\n\n' +
+            '초과 입고로 등록할까요?'
+        );
+        if (!allowOver) return;
+      }
     }
 
     const clientId = 'c_' + Date.now() + '_' + (++syncQueue.seq);
@@ -815,25 +2195,33 @@
       palletNumber: palletNumber,
       palletType: palletType,
       vendor: vendor,
+      barcode: barcode,
+      batchId: activeBatch.batchId,
+      inboundType: inboundType,
     };
 
     const localRecord = assignUid(Object.assign({ syncStatus: 'pending' }, payload));
     state.records.unshift(localRecord);
     addRecordToMeta(localRecord);
-    populateAutocompleteAndFilters();
-    renderRecentInbound();
+    renderAllViews();
 
     playBeep();
     showToast(
-      '등록 접수: ' + payload.productName + ' (' + formatNumber(payload.quantity) + '개 · ' + payload.palletNumber + ')',
+      (inboundType === '예외' ? '[예외] ' : '') +
+        '등록 접수: ' +
+        payload.productName +
+        ' (' +
+        formatNumber(payload.quantity) +
+        '개 · ' +
+        payload.palletNumber +
+        ')',
       'success'
     );
 
-    const keepBatch = dom.keepBatchInfo.checked;
-    resetInboundForm(keepBatch, false);
+    const keepType = dom.keepBatchInfo.checked;
+    resetInboundForm(keepType, false);
     lockProductKeyboard();
-    // inputmode="none" 상태이므로 블루투스 스캐너 대기 포커스를 유지해도 모바일 가상 키보드는 열리지 않음
-    dom.productName.focus();
+    dom.barcodeInput.focus();
 
     syncQueue.pending.push(payload);
     updateQueueIndicators();
@@ -841,9 +2229,7 @@
   }
 
   async function flushSaveQueue() {
-    if (syncQueue.isFlushing || syncQueue.pending.length === 0 || !state.apiUrl) {
-      return;
-    }
+    if (syncQueue.isFlushing || syncQueue.pending.length === 0 || !state.apiUrl) return;
 
     const batch = syncQueue.pending.splice(0, syncQueue.pending.length);
     syncQueue.inFlight = batch;
@@ -851,10 +2237,7 @@
     updateQueueIndicators();
 
     try {
-      const res = await fetchJsonPost(state.apiUrl, {
-        action: 'addBatch',
-        records: batch,
-      });
+      const res = await fetchJsonPost(state.apiUrl, { action: 'addBatch', records: batch });
       applySavedBatchMetadata(batch, res && res.records);
       syncQueue.inFlight = [];
       syncQueue.isFlushing = false;
@@ -879,12 +2262,9 @@
     const rowByClientId = new Map();
     if (Array.isArray(savedRecords)) {
       savedRecords.forEach(function (sr) {
-        if (sr && sr.clientId && sr.rowNumber) {
-          rowByClientId.set(sr.clientId, sr.rowNumber);
-        }
+        if (sr && sr.clientId && sr.rowNumber) rowByClientId.set(sr.clientId, sr.rowNumber);
       });
     }
-
     const idSet = new Set(
       batch.map(function (item) {
         return item.clientId;
@@ -893,9 +2273,7 @@
     state.records.forEach(function (r) {
       if (r.clientId && idSet.has(r.clientId)) {
         r.syncStatus = 'synced';
-        if (rowByClientId.has(r.clientId)) {
-          r.rowNumber = rowByClientId.get(r.clientId);
-        }
+        if (rowByClientId.has(r.clientId)) r.rowNumber = rowByClientId.get(r.clientId);
       }
     });
   }
@@ -922,9 +2300,7 @@
       })
     );
     state.records.forEach(function (r) {
-      if (r.clientId && idSet.has(r.clientId)) {
-        r.syncStatus = status;
-      }
+      if (r.clientId && idSet.has(r.clientId)) r.syncStatus = status;
     });
   }
 
@@ -957,14 +2333,15 @@
     }
   }
 
-  function resetInboundForm(keepTypeAndVendor, isManualReset) {
+  function resetInboundForm(keepType, isManualReset) {
     const savedPallet = dom.palletNumber.value;
     const savedType = dom.palletType.value;
     const savedTypeCustom = dom.palletTypeCustom.value;
-    const savedVendor = dom.vendor.value;
-    const savedDate = dom.inboundDate.value;
+    const activeBatch = findBatchById(state.activeBatchId);
 
-    dom.productName.value = '';
+    dom.barcodeInput.value = '';
+    dom.exceptionProductName.value = '';
+    clearExceptionProductError();
     dom.quantity.value = '1';
     clearCustomTypeError();
 
@@ -977,23 +2354,26 @@
       dom.palletNumber.value = savedPallet;
     }
 
-    // 타입 · 업체 · 날짜는 '타입 · 업체 유지' 토글로 제어
-    if (keepTypeAndVendor) {
+    if (keepType) {
       dom.palletType.value = savedType;
       dom.palletTypeCustom.value = savedTypeCustom;
-      dom.vendor.value = savedVendor;
-      dom.inboundDate.value = savedDate || state.today;
-      syncPalletTypeUI(false);
     } else {
       dom.palletType.value = 'N11';
       dom.palletTypeCustom.value = '';
-      dom.vendor.value = '';
-      setTodayDate();
-      syncPalletTypeUI(false);
     }
+
+    if (activeBatch) {
+      dom.vendor.value = activeBatch.vendor;
+      if (isManualReset || !dom.inboundDate.value) {
+        dom.inboundDate.value = activeBatch.date || state.today;
+      }
+    }
+
+    syncPalletTypeUI(false);
+    updateBarcodeMatchUI();
   }
 
-  /* ======================== 입고 내역 수정 · 삭제 ======================== */
+  /* ======================== 실입고 내역 수정 · 삭제 ======================== */
   function findRecordByUid(uid) {
     return state.records.find(function (r) {
       return r._uid === uid;
@@ -1006,8 +2386,7 @@
     e.stopPropagation();
 
     const action = btn.dataset.recordAction;
-    const uid = btn.dataset.uid;
-    const record = findRecordByUid(uid);
+    const record = findRecordByUid(btn.dataset.uid);
     if (!record) return;
 
     if (record.syncStatus === 'pending') {
@@ -1015,15 +2394,13 @@
       return;
     }
 
-    if (action === 'edit') {
-      openEditModal(record);
-    } else if (action === 'delete') {
-      handleDeleteRecord(record);
-    }
+    if (action === 'edit') openEditModal(record);
+    else if (action === 'delete') handleDeleteRecord(record);
   }
 
   function openEditModal(record) {
     state.editingUid = record._uid;
+    dom.editBarcode.value = record.barcode || '';
     dom.editProductName.value = record.productName || '';
     dom.editPalletNumber.value = record.palletNumber || '';
     dom.editQuantity.value = String(record.quantity || 1);
@@ -1054,13 +2431,13 @@
   async function handleEditFormSubmit(e) {
     e.preventDefault();
     if (state.isSavingEdit) return;
-
     const record = findRecordByUid(state.editingUid);
     if (!record) {
       closeEditModal();
       return;
     }
 
+    const barcode = dom.editBarcode.value.trim();
     const productName = dom.editProductName.value.trim();
     const palletNumber = dom.editPalletNumber.value.trim();
     const selectedType = dom.editPalletType.value;
@@ -1087,9 +2464,11 @@
       palletNumber: palletNumber,
       palletType: palletType,
       vendor: vendor,
+      barcode: barcode,
+      batchId: record.batchId || '',
+      inboundType: record.inboundType || '정상',
     };
 
-    // 아직 시트에 저장 실패 상태로 남아 있던 로컬 항목은 로컬에서 바로 수정
     if (record.syncStatus === 'failed') {
       Object.assign(record, updated);
       const failedItem = syncQueue.failed.find(function (f) {
@@ -1099,7 +2478,7 @@
       rebuildLocalMeta();
       renderAllViews();
       closeEditModal();
-      showToast('대기 항목을 수정했습니다. 재시도 버튼으로 시트에 저장하세요.', 'success');
+      showToast('대기 항목을 수정했습니다.', 'success');
       return;
     }
 
@@ -1137,14 +2516,14 @@
   async function handleDeleteRecord(record) {
     const ok = window.confirm(
       '아래 입고 내역을 삭제할까요?\n\n' +
-        '• 상품명: ' + record.productName + '\n' +
+        '• 제품명: ' + record.productName + '\n' +
+        (record.barcode ? '• 바코드: ' + record.barcode + '\n' : '') +
         '• 팔레트: ' + record.palletNumber + ' (' + (record.palletType || '-') + ')\n' +
         '• 수량: ' + formatNumber(record.quantity) + '개\n' +
         '• 업체: ' + record.vendor
     );
     if (!ok) return;
 
-    // 실패 대기 상태 로컬 항목은 시트 호출 없이 즉시 제거
     if (record.syncStatus === 'failed') {
       syncQueue.failed = syncQueue.failed.filter(function (f) {
         return f.clientId !== record.clientId;
@@ -1170,13 +2549,9 @@
       state.records = state.records.filter(function (r) {
         return r._uid !== record._uid;
       });
-
-      // 시트 행 삭제 후 아래 행들의 로컬 rowNumber 보정
       if (deletedRow > 0) {
         state.records.forEach(function (r) {
-          if (r.rowNumber && r.rowNumber > deletedRow) {
-            r.rowNumber -= 1;
-          }
+          if (r.rowNumber && r.rowNumber > deletedRow) r.rowNumber -= 1;
         });
       }
 
@@ -1198,10 +2573,13 @@
       palletNumber: r.palletNumber || '',
       palletType: r.palletType || '',
       vendor: r.vendor || '',
+      barcode: r.barcode || '',
+      batchId: r.batchId || '',
+      inboundType: r.inboundType || '정상',
     };
   }
 
-  /* ======================== 자동완성 & 필터 옵션 ======================== */
+  /* ======================== 자동완성 & 최근 입고 ======================== */
   function addRecordToMeta(r) {
     if (r.vendor && state.meta.vendors.indexOf(r.vendor) === -1) {
       state.meta.vendors.push(r.vendor);
@@ -1221,16 +2599,10 @@
     }
   }
 
-  function populateAutocompleteAndFilters() {
+  function populateAutocomplete() {
     fillDatalist(dom.productSuggestions, state.meta.products);
     fillDatalist(dom.palletSuggestions, state.meta.pallets);
     fillDatalist(dom.vendorSuggestions, state.meta.vendors);
-
-    renderRecentVendorChips();
-
-    fillSelectPreserve(dom.filterPallet, state.meta.pallets, '전체 팔레트');
-    fillSelectPreserve(dom.filterVendor, state.meta.vendors, '전체 업체');
-    fillSelectPreserve(dom.filterPalletType, state.meta.palletTypes, '전체 타입');
   }
 
   function fillDatalist(datalistEl, items) {
@@ -1248,53 +2620,17 @@
       options.push('<option value="' + escapeHtml(item) + '">' + escapeHtml(item) + '</option>');
     });
     selectEl.innerHTML = options.join('');
-    if (prev && items.indexOf(prev) !== -1) {
-      selectEl.value = prev;
-    }
+    if (prev && items.indexOf(prev) !== -1) selectEl.value = prev;
   }
 
-  function renderRecentVendorChips() {
-    const seen = new Set();
-    const recent = [];
-    for (let i = 0; i < state.records.length && recent.length < 6; i++) {
-      const v = state.records[i].vendor;
-      if (v && !seen.has(v)) {
-        seen.add(v);
-        recent.push(v);
-      }
-    }
-
-    if (recent.length === 0) {
-      dom.recentVendorChips.innerHTML = '';
-      return;
-    }
-
-    dom.recentVendorChips.innerHTML = recent
-      .map(function (v) {
-        return '<button type="button" class="vendor-chip" data-vendor="' + escapeHtml(v) + '">' + escapeHtml(v) + '</button>';
-      })
-      .join('');
-
-    dom.recentVendorChips.querySelectorAll('.vendor-chip').forEach(function (chip) {
-      chip.addEventListener('click', function () {
-        dom.vendor.value = chip.dataset.vendor;
-      });
-    });
-  }
-
-  /* ======================== 최근 입고 탭 ======================== */
   function renderRecentInbound() {
-    let todayCount = 0;
-    let todayQty = 0;
-    state.records.forEach(function (r) {
-      if (r.date === state.today) {
-        todayCount += 1;
-        todayQty += Number(r.quantity) || 0;
-      }
-    });
+    const scoped = resolveScopedRecords(state.scopes.recent);
+    const totalQty = scoped.reduce(function (sum, r) {
+      return sum + (Number(r.quantity) || 0);
+    }, 0);
 
     dom.recentTodaySummary.textContent =
-      '오늘(' + state.today + ') 입고 ' + formatNumber(todayCount) + '건 · 합계 ' + formatNumber(todayQty) + '개';
+      '조회 차수 ' + formatNumber(scoped.length) + '건 · 합계 ' + formatNumber(totalQty) + '개';
 
     if (syncQueue.failed.length > 0) {
       dom.failedSyncBar.hidden = false;
@@ -1303,22 +2639,37 @@
       dom.failedSyncBar.hidden = true;
     }
 
-    const recent = state.records.slice(0, 30);
+    const recent = scoped.slice(0, 40);
     if (recent.length === 0) {
-      dom.recentInboundList.innerHTML = '<div class="empty-state">아직 등록된 입고 내역이 없습니다.</div>';
+      dom.recentInboundList.innerHTML = '<div class="empty-state">선택된 차수에 등록된 입고 내역이 없습니다.</div>';
       return;
     }
 
     dom.recentInboundList.innerHTML = recent.map(buildRecordCardHtml).join('');
   }
 
-  /* ======================== 재고 현황 대시보드 (건별 수정/삭제 포함) ======================== */
+  /* ======================== 재고 현황 대시보드 (차수 범위 연동) ======================== */
   function renderDashboard() {
+    const scopedRecords = resolveScopedRecords(state.scopes.dashboard);
+
+    // 선택된 차수 기준으로 필터 드롭다운 동적 구성
+    const pSet = new Set();
+    const vSet = new Set();
+    const tSet = new Set();
+    scopedRecords.forEach(function (r) {
+      if (r.palletNumber) pSet.add(r.palletNumber);
+      if (r.vendor) vSet.add(r.vendor);
+      if (r.palletType) tSet.add(r.palletType);
+    });
+    fillSelectPreserve(dom.filterPallet, Array.from(pSet).sort(compareKo), '전체 팔레트');
+    fillSelectPreserve(dom.filterVendor, Array.from(vSet).sort(compareKo), '전체 업체');
+    fillSelectPreserve(dom.filterPalletType, Array.from(tSet).sort(compareKo), '전체 타입');
+
     const palletFilter = dom.filterPallet.value;
     const vendorFilter = dom.filterVendor.value;
     const typeFilter = dom.filterPalletType.value;
 
-    const filtered = state.records.filter(function (r) {
+    const filtered = scopedRecords.filter(function (r) {
       if (palletFilter && r.palletNumber !== palletFilter) return false;
       if (vendorFilter && r.vendor !== vendorFilter) return false;
       if (typeFilter && r.palletType !== typeFilter) return false;
@@ -1340,17 +2691,13 @@
     dom.kpiVendorCount.textContent = formatNumber(vendorSet.size);
 
     if (filtered.length === 0) {
-      dom.dashboardList.innerHTML = '<div class="empty-state">조건에 해당하는 재고 내역이 없습니다.</div>';
+      dom.dashboardList.innerHTML = '<div class="empty-state">선택된 차수/조건에 해당하는 재고 내역이 없습니다.</div>';
       return;
     }
 
-    if (state.groupMode === 'pallet') {
-      renderGroupedByPallet(filtered);
-    } else if (state.groupMode === 'product') {
-      renderGroupedByProduct(filtered);
-    } else {
-      renderGroupedByVendor(filtered);
-    }
+    if (state.groupMode === 'pallet') renderGroupedByPallet(filtered);
+    else if (state.groupMode === 'product') renderGroupedByProduct(filtered);
+    else renderGroupedByVendor(filtered);
   }
 
   function renderGroupedByPallet(records) {
@@ -1358,15 +2705,7 @@
     records.forEach(function (r) {
       const key = r.palletNumber || '(팔레트 미지정)';
       if (!map.has(key)) {
-        map.set(key, {
-          key: key,
-          totalQty: 0,
-          count: 0,
-          types: new Set(),
-          vendors: new Set(),
-          products: new Map(),
-          entries: [],
-        });
+        map.set(key, { key: key, totalQty: 0, count: 0, types: new Set(), vendors: new Set(), products: new Map(), entries: [] });
       }
       const g = map.get(key);
       const qty = Number(r.quantity) || 0;
@@ -1374,7 +2713,7 @@
       g.count += 1;
       if (r.palletType) g.types.add(r.palletType);
       if (r.vendor) g.vendors.add(r.vendor);
-      const pKey = r.productName || '(상품명 없음)';
+      const pKey = r.productName || '(제품명 없음)';
       g.products.set(pKey, (g.products.get(pKey) || 0) + qty);
       g.entries.push(r);
     });
@@ -1391,7 +2730,6 @@
           })
           .join('');
         const vendorText = Array.from(g.vendors).join(', ') || '업체 미지정';
-
         const summaryRows = Array.from(g.products.entries())
           .sort(function (a, b) {
             return b[1] - a[1];
@@ -1421,7 +2759,7 @@
   function renderGroupedByProduct(records) {
     const map = new Map();
     records.forEach(function (r) {
-      const key = r.productName || '(상품명 없음)';
+      const key = r.productName || '(제품명 없음)';
       if (!map.has(key)) {
         map.set(key, { key: key, totalQty: 0, count: 0, pallets: new Map(), entries: [] });
       }
@@ -1429,15 +2767,9 @@
       const qty = Number(r.quantity) || 0;
       g.totalQty += qty;
       g.count += 1;
-
       const locKey = (r.palletNumber || '미지정') + '||' + (r.palletType || '') + '||' + (r.vendor || '');
       if (!g.pallets.has(locKey)) {
-        g.pallets.set(locKey, {
-          palletNumber: r.palletNumber || '미지정',
-          palletType: r.palletType || '',
-          vendor: r.vendor || '',
-          qty: 0,
-        });
+        g.pallets.set(locKey, { palletNumber: r.palletNumber || '미지정', palletType: r.palletType || '', vendor: r.vendor || '', qty: 0 });
       }
       g.pallets.get(locKey).qty += qty;
       g.entries.push(r);
@@ -1491,7 +2823,7 @@
       g.totalQty += qty;
       g.count += 1;
       if (r.palletNumber) g.pallets.add(r.palletNumber);
-      const pKey = r.productName || '(상품명 없음)';
+      const pKey = r.productName || '(제품명 없음)';
       g.products.set(pKey, (g.products.get(pKey) || 0) + qty);
       g.entries.push(r);
     });
@@ -1533,15 +2865,16 @@
     const rows = entries
       .map(function (r) {
         const disabledAttr = r.syncStatus === 'pending' ? ' disabled' : '';
+        const exBadge = r.inboundType === '예외' ? ' <span class="badge badge-exception">예외</span>' : '';
         return (
           '<div class="detail-row">' +
           '<div class="detail-main">' +
-          '<strong>' + escapeHtml(r.productName) + '</strong>' +
+          '<strong>' + escapeHtml(r.productName) + '</strong>' + exBadge +
           '<span class="detail-sub">' +
           escapeHtml(r.date || '-') +
+          (r.barcode ? ' · ' + escapeHtml(r.barcode) : '') +
           ' · ' + escapeHtml(r.palletNumber || '-') +
           (r.palletType ? '(' + escapeHtml(r.palletType) + ')' : '') +
-          ' · ' + escapeHtml(r.vendor || '-') +
           '</span>' +
           '</div>' +
           '<div class="detail-entry-right">' +
@@ -1584,14 +2917,15 @@
     );
   }
 
-  /* ======================== 이력 즉시 검색 ======================== */
+  /* ======================== 이력 즉시 검색 (차수 범위 연동) ======================== */
   function renderHistory() {
+    const scoped = resolveScopedRecords(state.scopes.history);
     const query = dom.historySearch.value.trim().toLowerCase();
     const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
 
-    const matched = state.records.filter(function (r) {
+    const matched = scoped.filter(function (r) {
       if (tokens.length === 0) return true;
-      const haystack = [r.productName, r.palletNumber, r.palletType, r.vendor, r.date]
+      const haystack = [r.productName, r.barcode, r.palletNumber, r.palletType, r.vendor, r.date, r.inboundType]
         .join(' ')
         .toLowerCase();
       return tokens.every(function (token) {
@@ -1604,7 +2938,7 @@
     }, 0);
 
     dom.historySummaryText.textContent =
-      (query ? '검색 결과 ' : '전체 ') +
+      (query ? '검색 결과 ' : '조회 차수 ') +
       formatNumber(matched.length) +
       '건 · 합계 ' +
       formatNumber(sumQty) +
@@ -1613,7 +2947,9 @@
     if (matched.length === 0) {
       dom.historyList.innerHTML =
         '<div class="empty-state">' +
-        (query ? '"' + escapeHtml(dom.historySearch.value.trim()) + '"에 해당하는 이력이 없습니다.' : '등록된 입고 이력이 없습니다.') +
+        (query
+          ? '"' + escapeHtml(dom.historySearch.value.trim()) + '"에 해당하는 이력이 없습니다.'
+          : '선택된 차수에 등록된 입고 이력이 없습니다.') +
         '</div>';
       return;
     }
@@ -1622,16 +2958,12 @@
   }
 
   function buildRecordCardHtml(r) {
-    const typeBadge = r.palletType
-      ? '<span class="badge badge-type">' + escapeHtml(r.palletType) + '</span>'
-      : '';
+    const typeBadge = r.palletType ? '<span class="badge badge-type">' + escapeHtml(r.palletType) + '</span>' : '';
+    const exceptionBadge = r.inboundType === '예외' ? '<span class="badge badge-exception">예외</span>' : '';
 
     let statusBadge = '';
-    if (r.syncStatus === 'pending') {
-      statusBadge = '<span class="badge badge-pending">저장 중</span>';
-    } else if (r.syncStatus === 'failed') {
-      statusBadge = '<span class="badge badge-failed">실패</span>';
-    }
+    if (r.syncStatus === 'pending') statusBadge = '<span class="badge badge-pending">저장 중</span>';
+    else if (r.syncStatus === 'failed') statusBadge = '<span class="badge badge-failed">실패</span>';
 
     const disabledAttr = r.syncStatus === 'pending' ? ' disabled' : '';
     const actionsHtml =
@@ -1640,18 +2972,24 @@
       '<button type="button" class="row-action-btn is-danger" data-record-action="delete" data-uid="' + escapeHtml(r._uid) + '"' + disabledAttr + '>삭제</button>' +
       '</span>';
 
+    const barcodeSubMobile = r.barcode ? '<div class="history-barcode-sub">' + escapeHtml(r.barcode) + '</div>' : '';
+    const barcodeSubPc = r.barcode ? '<span class="pc-cell-barcode">' + escapeHtml(r.barcode) + '</span>' : '';
+
     return (
       '<article class="history-card">' +
-      // 모바일 카드 뷰
       '<div class="history-card-mobile">' +
       '<div class="history-top">' +
+      '<div>' +
       '<div class="history-product">' + escapeHtml(r.productName) + '</div>' +
+      barcodeSubMobile +
+      '</div>' +
       '<span class="qty-pill">' + formatNumber(r.quantity) + '개</span>' +
       '</div>' +
       '<div class="history-badges">' +
       '<span class="badge badge-pallet">팔레트 ' + escapeHtml(r.palletNumber || '-') + '</span>' +
       typeBadge +
       '<span class="badge badge-vendor">' + escapeHtml(r.vendor || '-') + '</span>' +
+      exceptionBadge +
       statusBadge +
       '</div>' +
       '<div class="history-foot">' +
@@ -1659,10 +2997,12 @@
       actionsHtml +
       '</div>' +
       '</div>' +
-      // PC 테이블 행 뷰
       '<div class="history-card-pc">' +
       '<span class="pc-cell-date">' + escapeHtml(r.date || '-') + '</span>' +
-      '<span class="pc-cell-product"><span class="pc-cell-product-text" title="' + escapeHtml(r.productName) + '">' + escapeHtml(r.productName) + '</span>' + statusBadge + '</span>' +
+      '<div class="pc-cell-product">' +
+      '<div class="pc-cell-product-top"><span class="pc-cell-product-text" title="' + escapeHtml(r.productName) + '">' + escapeHtml(r.productName) + '</span>' + exceptionBadge + statusBadge + '</div>' +
+      barcodeSubPc +
+      '</div>' +
       '<span class="pc-cell-pallet" title="' + escapeHtml(r.palletNumber || '-') + '">' + escapeHtml(r.palletNumber || '-') + '</span>' +
       '<span>' + (typeBadge || '-') + '</span>' +
       '<span class="pc-cell-qty">' + formatNumber(r.quantity) + '개</span>' +
@@ -1707,12 +3047,12 @@
     dom.scannerModal.hidden = false;
 
     if (!window.isSecureContext) {
-      setScannerError('카메라 스캔은 HTTPS 주소에서만 동작합니다. GitHub Pages 등 HTTPS 주소로 접속해 주세요.');
+      setScannerError('카메라 스캔은 HTTPS 주소에서만 동작합니다.');
       return;
     }
 
     if (typeof Html5Qrcode === 'undefined') {
-      setScannerError('바코드 스캔 라이브러리를 불러오지 못했습니다. 네트워크를 확인해 주세요.');
+      setScannerError('바코드 스캔 라이브러리를 불러오지 못했습니다.');
       return;
     }
 
@@ -1757,12 +3097,7 @@
           function () {}
         );
       } catch (hdErr) {
-        await scannerState.instance.start(
-          { facingMode: 'environment' },
-          scanConfig,
-          onScanSuccess,
-          function () {}
-        );
+        await scannerState.instance.start({ facingMode: 'environment' }, scanConfig, onScanSuccess, function () {});
       }
 
       scannerState.isRunning = true;
@@ -1772,9 +3107,7 @@
       dom.scannerStatusText.classList.remove('is-error');
       dom.scannerStatusText.textContent = '바코드를 가로 프레임 중앙에 맞춰 주세요.';
     } catch (err) {
-      setScannerError(
-        '카메라 권한이 거부되었거나 연결할 수 없습니다. Safari 카메라 허용 또는 아래 사진 촬영 버튼을 이용해 주세요.'
-      );
+      setScannerError('카메라 권한이 거부되었거나 연결할 수 없습니다. 아래 사진 촬영 버튼을 이용해 주세요.');
     }
   }
 
@@ -1815,12 +3148,7 @@
 
   async function handlePhotoBarcodeFile(e) {
     const file = e.target.files && e.target.files[0];
-    if (!file) return;
-
-    if (typeof Html5Qrcode === 'undefined') {
-      setScannerError('바코드 인식 라이브러리가 로드되지 않았습니다.');
-      return;
-    }
+    if (!file || typeof Html5Qrcode === 'undefined') return;
 
     dom.scannerStatusText.classList.remove('is-error');
     dom.scannerStatusText.textContent = '촬영한 사진에서 바코드를 분석 중입니다...';
@@ -1838,7 +3166,6 @@
 
       const candidates = await buildOptimizedPhotoFiles(file);
       let decoded = null;
-
       for (let i = 0; i < candidates.length; i++) {
         try {
           decoded = await fileScanner.scanFile(candidates[i], false);
@@ -1846,13 +3173,10 @@
         } catch (passErr) {}
       }
 
-      if (decoded) {
-        handleDecodedBarcode(decoded);
-      } else {
-        setScannerError('사진에서 바코드를 인식하지 못했습니다. 바코드가 수평으로 크게 보이도록 다시 촬영해 주세요.');
-      }
+      if (decoded) handleDecodedBarcode(decoded);
+      else setScannerError('사진에서 바코드를 인식하지 못했습니다. 수평으로 크게 보이도록 다시 촬영해 주세요.');
     } catch (err) {
-      setScannerError('사진 분석 중 오류가 발생했습니다. 다시 시도해 주세요.');
+      setScannerError('사진 분석 중 오류가 발생했습니다.');
     }
   }
 
@@ -1860,10 +3184,10 @@
     const list = [];
     try {
       const img = await loadImageFromFile(originalFile);
-      const resized0 = await renderCanvasToFile(img, 1280, 0);
-      if (resized0) list.push(resized0);
-      const resized90 = await renderCanvasToFile(img, 1280, 90);
-      if (resized90) list.push(resized90);
+      const r0 = await renderCanvasToFile(img, 1280, 0);
+      if (r0) list.push(r0);
+      const r90 = await renderCanvasToFile(img, 1280, 90);
+      if (r90) list.push(r90);
     } catch (e) {}
     list.push(originalFile);
     return list;
@@ -1907,11 +3231,7 @@
 
       canvas.toBlob(
         function (blob) {
-          if (!blob) {
-            resolve(null);
-            return;
-          }
-          resolve(new File([blob], 'scan_' + rotateDeg + '.png', { type: 'image/png' }));
+          resolve(blob ? new File([blob], 'scan_' + rotateDeg + '.png', { type: 'image/png' }) : null);
         },
         'image/png'
       );
@@ -1924,7 +3244,6 @@
     const targetLabel = scannerState.targetLabel;
 
     await closeScanner();
-
     if (!text) return;
 
     playBeep();
@@ -1936,17 +3255,11 @@
 
     const targetEl = document.getElementById(targetId);
     if (targetEl) {
-      if (targetId === 'productName') {
-        lockProductKeyboard();
-      }
+      if (targetId === 'barcodeInput') lockProductKeyboard();
       targetEl.value = text;
       targetEl.dispatchEvent(new Event('input', { bubbles: true }));
-      if (isTouchDevice()) {
-        // 모바일에서 카메라 스캔 후 가상 키보드가 올라오지 않도록 포커스 방지
-        targetEl.blur();
-      } else {
-        targetEl.focus();
-      }
+      if (isTouchDevice()) targetEl.blur();
+      else targetEl.focus();
     }
 
     showToast(targetLabel + ' 스캔 완료: ' + text, 'success');
@@ -1955,9 +3268,7 @@
   async function stopLiveScanner() {
     if (scannerState.instance) {
       try {
-        if (scannerState.isRunning) {
-          await scannerState.instance.stop();
-        }
+        if (scannerState.isRunning) await scannerState.instance.stop();
       } catch (e) {}
       try {
         scannerState.instance.clear();
@@ -1978,9 +3289,9 @@
     dom.scannerStatusText.textContent = msg;
   }
 
-  /* ======================== 상품명 가상 키보드 제어 ======================== */
+  /* ======================== 가상 키보드 제어 ======================== */
   function lockProductKeyboard() {
-    dom.productName.setAttribute('inputmode', 'none');
+    dom.barcodeInput.setAttribute('inputmode', 'none');
     if (dom.productKeyboardBtn) {
       dom.productKeyboardBtn.classList.remove('is-active');
       dom.productKeyboardBtn.setAttribute('aria-pressed', 'false');
@@ -1988,23 +3299,22 @@
   }
 
   function toggleProductKeyboard() {
-    const isTypingMode = dom.productName.getAttribute('inputmode') === 'text';
+    const isTypingMode = dom.barcodeInput.getAttribute('inputmode') === 'text';
     if (isTypingMode) {
       lockProductKeyboard();
-      dom.productName.blur();
+      dom.barcodeInput.blur();
       return;
     }
 
-    dom.productName.setAttribute('inputmode', 'text');
+    dom.barcodeInput.setAttribute('inputmode', 'text');
     if (dom.productKeyboardBtn) {
       dom.productKeyboardBtn.classList.add('is-active');
       dom.productKeyboardBtn.setAttribute('aria-pressed', 'true');
     }
-    // iOS Safari: 이미 포커스된 상태에서 inputmode 전환 시 blur 후 동기 focus 호출로 키보드 활성화
-    if (document.activeElement === dom.productName) {
-      dom.productName.blur();
+    if (document.activeElement === dom.barcodeInput) {
+      dom.barcodeInput.blur();
     }
-    dom.productName.focus();
+    dom.barcodeInput.focus();
   }
 
   function isTouchDevice() {
@@ -2067,6 +3377,11 @@
       if (r.productName) products.add(r.productName);
     });
 
+    state.planItems.forEach(function (p) {
+      if (p.vendor) vendors.add(p.vendor);
+      if (p.productName) products.add(p.productName);
+    });
+
     state.meta = {
       vendors: Array.from(vendors).sort(compareKo),
       pallets: Array.from(pallets).sort(compareKo),
@@ -2109,7 +3424,7 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       dom.toast.hidden = true;
-    }, 2400);
+    }, 2600);
   }
 
   function playBeep() {

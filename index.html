@@ -8,12 +8,12 @@
     <meta name="apple-mobile-web-app-title" content="물류 입고" />
     <meta name="theme-color" content="#0f172a" />
     <title>물류 입고 · 재고 관리</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=1.3.3" />
-    <link rel="stylesheet" href="./styles.css?v=1.3.3" />
+    <link rel="manifest" href="./manifest.webmanifest?v=2.0.0" />
+    <link rel="stylesheet" href="./styles.css?v=2.0.0" />
   </head>
   <body>
     <div class="app-shell">
-      <!-- 상단 고정 헤더 (PC에서는 중앙 네비게이션 포함) -->
+      <!-- 상단 고정 헤더 -->
       <header class="app-header">
         <div class="header-inner">
           <div class="header-brand">
@@ -24,9 +24,10 @@
             </div>
           </div>
 
-          <!-- PC 전용 상단 네비게이션 (모바일에서는 숨김) -->
+          <!-- PC 전용 상단 네비게이션 (입고 리스트 관리 탭 포함) -->
           <nav class="pc-nav" aria-label="PC 주요 메뉴">
             <button type="button" class="pc-nav-btn is-active" data-pc-tab="inbound">입고 작업</button>
+            <button type="button" class="pc-nav-btn" data-pc-tab="plan">입고 리스트</button>
             <button type="button" class="pc-nav-btn" data-pc-tab="dashboard">재고 현황</button>
             <button type="button" class="pc-nav-btn" data-pc-tab="history">이력 검색</button>
           </nav>
@@ -55,105 +56,99 @@
         <button type="button" class="setup-banner-btn" id="bannerOpenSettingsBtn">주소 입력</button>
       </div>
 
-      <!-- 메인 콘텐츠 영역 (PC에서 inbound+recent 2단 분할 지원) -->
+      <!-- 메인 콘텐츠 영역 -->
       <main id="appMain" class="app-main is-work-view">
-        <!-- ===================== 1. 입고 등록 탭 ===================== -->
+        <!-- ===================== 1. 입고 등록 탭 (입고 리스트 선택 게이트 + 스캔 폼) ===================== -->
         <section id="tab-inbound" class="tab-panel is-active" aria-labelledby="nav-inbound">
-          <form id="inboundForm" class="card form-card" novalidate>
+          <!-- 1-A. 입고 리스트 미선택 시 접근 게이트 -->
+          <div id="batchGateView" class="card gate-card">
             <div class="compact-head">
-              <h2>입고 등록</h2>
-              <button type="button" class="text-btn" id="resetFormBtn">초기화</button>
+              <h2>입고 리스트 선택</h2>
+              <button type="button" class="text-btn pc-only-inline" id="goToPlanFromGateBtn">+ 엑셀 업로드</button>
             </div>
+            <p class="gate-desc">작업을 진행할 입고 차수를 선택해야 스캔 등록이 활성화됩니다.</p>
 
-            <!-- 1행: 상품명 + 키보드 토글 + 바코드 스캔 -->
-            <div class="field-group">
-              <label class="field-label" for="productName">상품명 <span class="req">*</span></label>
-              <div class="input-with-action">
-                <input
-                  type="text"
-                  id="productName"
-                  name="productName"
-                  class="text-input"
-                  list="productSuggestions"
-                  inputmode="none"
-                  placeholder="스캔 입력 (타이핑은 ⌨ 버튼)"
-                  autocomplete="off"
-                  required
-                />
-                <button
-                  type="button"
-                  class="kb-toggle-btn"
-                  id="productKeyboardBtn"
-                  title="직접 타이핑 키보드 열기/닫기"
-                  aria-label="상품명 직접 타이핑 키보드 열기"
-                  aria-pressed="false"
-                >
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="2" y="5" width="20" height="14" rx="2" />
-                    <line x1="6" y1="9" x2="6.01" y2="9" />
-                    <line x1="10" y1="9" x2="10.01" y2="9" />
-                    <line x1="14" y1="9" x2="14.01" y2="9" />
-                    <line x1="18" y1="9" x2="18.01" y2="9" />
-                    <line x1="6" y1="13" x2="6.01" y2="13" />
-                    <line x1="10" y1="13" x2="10.01" y2="13" />
-                    <line x1="14" y1="13" x2="14.01" y2="13" />
-                    <line x1="18" y1="13" x2="18.01" y2="13" />
-                    <line x1="8" y1="16" x2="16" y2="16" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  class="scan-btn"
-                  data-scan-target="productName"
-                  data-scan-label="상품명"
-                  aria-label="상품명 바코드 스캔"
-                >
-                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-                    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-                    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-                    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-                    <line x1="7" y1="8" x2="7" y2="16" />
-                    <line x1="12" y1="8" x2="12" y2="16" />
-                    <line x1="17" y1="8" x2="17" y2="16" />
-                  </svg>
-                  <span>스캔</span>
-                </button>
+            <div class="gate-filter-bar">
+              <div class="gate-filter-pills" role="tablist" aria-label="차수 상태 필터">
+                <button type="button" class="mini-tab-btn is-active" data-gate-filter="active">진행/대기</button>
+                <button type="button" class="mini-tab-btn" data-gate-filter="all">전체 차수</button>
               </div>
-              <datalist id="productSuggestions"></datalist>
+              <input
+                type="search"
+                id="gateSearchInput"
+                class="text-input gate-search-input"
+                placeholder="날짜 · 업체명 검색"
+                autocomplete="off"
+              />
             </div>
 
-            <!-- 2행: 팔레트 번호(좌, 자동 +1 옵션 포함) + 팔레트 타입 select(우) -->
-            <div class="form-row-pallet">
+            <div id="batchGateList" class="gate-list">
+              <div class="empty-state">등록된 입고 리스트를 불러오는 중입니다...</div>
+            </div>
+          </div>
+
+          <!-- 1-B. 입고 리스트 선택 완료 후 스캔 작업 뷰 -->
+          <div id="inboundWorkView" hidden>
+            <!-- 선택된 작업 차수 상단 슬림 배너 -->
+            <div class="active-batch-bar">
+              <div class="active-batch-info">
+                <div class="active-batch-title" id="activeBatchTitle">-</div>
+                <div class="active-batch-sub" id="activeBatchProgress">0 / 0개 (0%)</div>
+              </div>
+              <div class="active-batch-actions">
+                <button type="button" class="batch-bar-btn" id="openPlanProgressBtn">현황</button>
+                <button type="button" class="batch-bar-btn is-outline" id="changeBatchBtn">변경</button>
+              </div>
+            </div>
+
+            <form id="inboundForm" class="card form-card" novalidate>
+              <div class="compact-head">
+                <h2>입고 스캔 등록</h2>
+                <button type="button" class="text-btn" id="resetFormBtn">초기화</button>
+              </div>
+
+              <!-- 1행: 바코드 스캔 + 키보드 토글 -->
               <div class="field-group">
-                <div class="label-inline">
-                  <label class="field-label" for="palletNumber">팔레트 번호 <span class="req">*</span></label>
-                  <div class="pallet-auto-controls">
-                    <label class="auto-pill-label" title="최신 팔레트 번호 +1 자동 채번">
-                      <input type="checkbox" id="autoPalletToggle" />
-                      <span>자동</span>
-                    </label>
-                    <button type="button" class="mini-link-btn" id="nextPalletBtn" title="최신 팔레트 번호 +1 적용">+1</button>
-                  </div>
-                </div>
+                <label class="field-label" for="barcodeInput">바코드 <span class="req">*</span></label>
                 <div class="input-with-action">
                   <input
                     type="text"
-                    id="palletNumber"
-                    name="palletNumber"
+                    id="barcodeInput"
+                    name="barcode"
                     class="text-input"
-                    list="palletSuggestions"
-                    placeholder="PLT-001"
+                    list="planBarcodeSuggestions"
+                    inputmode="none"
+                    placeholder="바코드 스캔 (직접 입력은 ⌨)"
                     autocomplete="off"
                     required
                   />
                   <button
                     type="button"
-                    class="scan-btn scan-btn-compact"
-                    data-scan-target="palletNumber"
-                    data-scan-label="팔레트 번호"
-                    title="팔레트 번호 바코드 스캔"
-                    aria-label="팔레트 번호 바코드 스캔"
+                    class="kb-toggle-btn"
+                    id="productKeyboardBtn"
+                    title="직접 타이핑 키보드 열기/닫기"
+                    aria-label="바코드 직접 타이핑 키보드 열기"
+                    aria-pressed="false"
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="2" y="5" width="20" height="14" rx="2" />
+                      <line x1="6" y1="9" x2="6.01" y2="9" />
+                      <line x1="10" y1="9" x2="10.01" y2="9" />
+                      <line x1="14" y1="9" x2="14.01" y2="9" />
+                      <line x1="18" y1="9" x2="18.01" y2="9" />
+                      <line x1="6" y1="13" x2="6.01" y2="13" />
+                      <line x1="10" y1="13" x2="10.01" y2="13" />
+                      <line x1="14" y1="13" x2="14.01" y2="13" />
+                      <line x1="18" y1="13" x2="18.01" y2="13" />
+                      <line x1="8" y1="16" x2="16" y2="16" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    class="scan-btn"
+                    data-scan-target="barcodeInput"
+                    data-scan-label="바코드"
+                    aria-label="바코드 스캔"
                   >
                     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M3 7V5a2 2 0 0 1 2-2h2" />
@@ -164,119 +159,197 @@
                       <line x1="12" y1="8" x2="12" y2="16" />
                       <line x1="17" y1="8" x2="17" y2="16" />
                     </svg>
+                    <span>스캔</span>
                   </button>
                 </div>
-                <datalist id="palletSuggestions"></datalist>
+                <datalist id="planBarcodeSuggestions"></datalist>
               </div>
 
-              <div class="field-group">
-                <label class="field-label" for="palletType">팔레트 타입 <span class="req">*</span></label>
-                <select id="palletType" name="palletType" class="select-input" required>
-                  <option value="N11">N11</option>
-                  <option value="EL18">EL18</option>
-                  <option value="EL19">EL19</option>
-                  <option value="11A">11A</option>
-                  <option value="18F">18F</option>
-                  <option value="기타">기타 (직접 입력)</option>
-                </select>
+              <!-- 바코드 매칭 상태 바 (제품명 · 예정/입고/잔여 표시) -->
+              <div id="barcodeMatchBar" class="match-bar" hidden>
+                <div class="match-main">
+                  <div class="match-product" id="matchProductName">-</div>
+                  <div class="match-stats" id="matchQtyStats">-</div>
+                </div>
+                <button type="button" class="match-fill-btn" id="fillRemainingQtyBtn" hidden>잔여 전량</button>
               </div>
-            </div>
 
-            <!-- '기타' 선택 시 표시되는 직접 입력 필드 -->
-            <div id="palletTypeCustomWrap" class="custom-type-wrap" hidden>
-              <label class="sr-only" for="palletTypeCustom">기타 팔레트 타입 직접 입력</label>
-              <input
-                type="text"
-                id="palletTypeCustom"
-                name="palletTypeCustom"
-                class="text-input custom-type-input"
-                placeholder="기타 팔레트 타입 직접 입력 (예: 12A, 목재)"
-                autocomplete="off"
-              />
-              <p id="palletTypeCustomError" class="field-error" hidden>기타 팔레트 타입을 입력해 주세요.</p>
-            </div>
+              <!-- 미등록 예외 바코드 입력 시 제품명 필수 입력란 (안 B) -->
+              <div id="exceptionProductWrap" class="exception-wrap" hidden>
+                <label class="field-label exception-label" for="exceptionProductName">
+                  예외 제품명 (미등록 품목) <span class="req">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="exceptionProductName"
+                  name="exceptionProductName"
+                  class="text-input exception-input"
+                  list="productSuggestions"
+                  placeholder="리스트에 없는 예외 제품명 직접 입력"
+                  autocomplete="off"
+                />
+                <p id="exceptionProductError" class="field-error" hidden>예외 입고 제품명을 입력해 주세요.</p>
+              </div>
+              <datalist id="productSuggestions"></datalist>
 
-            <!-- 3행: 수량(좌) + 날짜(우) -->
-            <div class="form-row-2col">
-              <div class="field-group">
-                <label class="field-label" for="quantity">수량 <span class="req">*</span></label>
-                <div class="qty-row">
-                  <button type="button" class="qty-step-btn" data-qty-delta="-1" aria-label="수량 1 감소">−</button>
-                  <input
-                    type="number"
-                    id="quantity"
-                    name="quantity"
-                    class="text-input qty-input"
-                    inputmode="numeric"
-                    pattern="[0-9]*"
-                    min="1"
-                    step="1"
-                    value="1"
-                    placeholder="1"
-                    required
-                  />
-                  <button type="button" class="qty-step-btn" data-qty-delta="1" aria-label="수량 1 증가">+</button>
+              <!-- 2행: 팔레트 번호(좌, 자동 +1 옵션 포함) + 팔레트 타입 select(우) -->
+              <div class="form-row-pallet">
+                <div class="field-group">
+                  <div class="label-inline">
+                    <label class="field-label" for="palletNumber">팔레트 번호 <span class="req">*</span></label>
+                    <div class="pallet-auto-controls">
+                      <label class="auto-pill-label" title="최신 팔레트 번호 +1 자동 채번">
+                        <input type="checkbox" id="autoPalletToggle" />
+                        <span>자동</span>
+                      </label>
+                      <button type="button" class="mini-link-btn" id="nextPalletBtn" title="최신 팔레트 번호 +1 적용">+1</button>
+                    </div>
+                  </div>
+                  <div class="input-with-action">
+                    <input
+                      type="text"
+                      id="palletNumber"
+                      name="palletNumber"
+                      class="text-input"
+                      list="palletSuggestions"
+                      placeholder="PLT-001"
+                      autocomplete="off"
+                      required
+                    />
+                    <button
+                      type="button"
+                      class="scan-btn scan-btn-compact"
+                      data-scan-target="palletNumber"
+                      data-scan-label="팔레트 번호"
+                      title="팔레트 번호 바코드 스캔"
+                      aria-label="팔레트 번호 바코드 스캔"
+                    >
+                      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                        <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                        <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                        <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                        <line x1="7" y1="8" x2="7" y2="16" />
+                        <line x1="12" y1="8" x2="12" y2="16" />
+                        <line x1="17" y1="8" x2="17" y2="16" />
+                      </svg>
+                    </button>
+                  </div>
+                  <datalist id="palletSuggestions"></datalist>
+                </div>
+
+                <div class="field-group">
+                  <label class="field-label" for="palletType">팔레트 타입 <span class="req">*</span></label>
+                  <select id="palletType" name="palletType" class="select-input" required>
+                    <option value="N11">N11</option>
+                    <option value="EL18">EL18</option>
+                    <option value="EL19">EL19</option>
+                    <option value="11A">11A</option>
+                    <option value="18F">18F</option>
+                    <option value="기타">기타 (직접 입력)</option>
+                  </select>
                 </div>
               </div>
 
-              <div class="field-group">
-                <div class="label-inline">
-                  <label class="field-label" for="inboundDate">날짜 <span class="req">*</span></label>
-                  <button type="button" class="mini-link-btn" id="setTodayBtn">오늘</button>
-                </div>
-                <input type="date" id="inboundDate" name="inboundDate" class="text-input date-input" required />
+              <!-- '기타' 선택 시 표시되는 직접 입력 필드 -->
+              <div id="palletTypeCustomWrap" class="custom-type-wrap" hidden>
+                <label class="sr-only" for="palletTypeCustom">기타 팔레트 타입 직접 입력</label>
+                <input
+                  type="text"
+                  id="palletTypeCustom"
+                  name="palletTypeCustom"
+                  class="text-input custom-type-input"
+                  placeholder="기타 팔레트 타입 직접 입력 (예: 12A, 목재)"
+                  autocomplete="off"
+                />
+                <p id="palletTypeCustomError" class="field-error" hidden>기타 팔레트 타입을 입력해 주세요.</p>
               </div>
-            </div>
 
-            <!-- 슬림 수량 빠른 증감 바 -->
-            <div class="qty-quick-bar" aria-label="수량 빠른 증감">
-              <button type="button" class="quick-chip" data-qty-delta="-10">-10</button>
-              <button type="button" class="quick-chip" data-qty-delta="5">+5</button>
-              <button type="button" class="quick-chip" data-qty-delta="10">+10</button>
-              <button type="button" class="quick-chip" data-qty-delta="50">+50</button>
-              <button type="button" class="quick-chip" data-qty-delta="100">+100</button>
-            </div>
+              <!-- 3행: 수량(좌) + 날짜(우, 리스트 날짜 자동 반영) -->
+              <div class="form-row-2col">
+                <div class="field-group">
+                  <label class="field-label" for="quantity">수량 <span class="req">*</span></label>
+                  <div class="qty-row">
+                    <button type="button" class="qty-step-btn" data-qty-delta="-1" aria-label="수량 1 감소">−</button>
+                    <input
+                      type="number"
+                      id="quantity"
+                      name="quantity"
+                      class="text-input qty-input"
+                      inputmode="numeric"
+                      pattern="[0-9]*"
+                      min="1"
+                      step="1"
+                      value="1"
+                      placeholder="1"
+                      required
+                    />
+                    <button type="button" class="qty-step-btn" data-qty-delta="1" aria-label="수량 1 증가">+</button>
+                  </div>
+                </div>
 
-            <!-- 4행: 업체 정보 + 최근 업체 한 줄 칩 -->
-            <div class="field-group field-vendor">
-              <label class="field-label" for="vendor">업체 정보 <span class="req">*</span></label>
-              <input
-                type="text"
-                id="vendor"
-                name="vendor"
-                class="text-input"
-                list="vendorSuggestions"
-                placeholder="거래처 / 업체명 입력"
-                autocomplete="off"
-                required
-              />
-              <datalist id="vendorSuggestions"></datalist>
-              <div id="recentVendorChips" class="chip-row" aria-label="자주 사용하는 업체"></div>
-            </div>
+                <div class="field-group">
+                  <div class="label-inline">
+                    <label class="field-label" for="inboundDate">날짜 <span class="req">*</span></label>
+                    <button type="button" class="mini-link-btn" id="setTodayBtn">오늘</button>
+                  </div>
+                  <input type="date" id="inboundDate" name="inboundDate" class="text-input date-input" required />
+                </div>
+              </div>
 
-            <!-- 5행: 연속 입력 유지 토글 + 등록 버튼 -->
-            <label class="toggle-row" for="keepBatchInfo">
-              <input type="checkbox" id="keepBatchInfo" />
-              <span class="toggle-ui" aria-hidden="true"></span>
-              <span class="toggle-text">등록 후 <strong>타입 · 업체 유지</strong></span>
-            </label>
+              <!-- 슬림 수량 빠른 증감 바 -->
+              <div class="qty-quick-bar" aria-label="수량 빠른 증감">
+                <button type="button" class="quick-chip" data-qty-delta="-10">-10</button>
+                <button type="button" class="quick-chip" data-qty-delta="5">+5</button>
+                <button type="button" class="quick-chip" data-qty-delta="10">+10</button>
+                <button type="button" class="quick-chip" data-qty-delta="50">+50</button>
+                <button type="button" class="quick-chip" data-qty-delta="100">+100</button>
+              </div>
 
-            <button type="submit" class="primary-btn" id="submitBtn">
-              <span class="btn-label">입고 등록</span>
-            </button>
-          </form>
+              <!-- 4행: 업체 정보 (선택된 입고 리스트 업체 자동 고정) -->
+              <div class="field-group field-vendor">
+                <label class="field-label" for="vendor">입고 업체 (리스트 자동 적용)</label>
+                <input
+                  type="text"
+                  id="vendor"
+                  name="vendor"
+                  class="text-input readonly-input"
+                  readonly
+                  required
+                />
+                <datalist id="vendorSuggestions"></datalist>
+              </div>
+
+              <!-- 5행: 팔레트 타입 유지 토글 + 등록 버튼 -->
+              <label class="toggle-row" for="keepBatchInfo">
+                <input type="checkbox" id="keepBatchInfo" checked />
+                <span class="toggle-ui" aria-hidden="true"></span>
+                <span class="toggle-text">등록 후 <strong>팔레트 타입 유지</strong> (번호는 자동 체크 연동)</span>
+              </label>
+
+              <button type="submit" class="primary-btn" id="submitBtn">
+                <span class="btn-label">입고 등록</span>
+              </button>
+            </form>
+          </div>
         </section>
 
-        <!-- ===================== 2. 최근 입고 탭 (PC에서는 입고 폼 우측에 동시 표시) ===================== -->
+        <!-- ===================== 2. 최근 입고 탭 (차수 범위 선택 포함, PC에서는 우측 분할) ===================== -->
         <section id="tab-recent" class="tab-panel" aria-labelledby="nav-recent">
           <div class="card recent-summary-card">
             <div class="recent-summary-top">
               <div>
                 <h2 class="recent-title">최근 입고 내역</h2>
-                <p id="recentTodaySummary" class="recent-sub">오늘 입고 0건 · 합계 0개</p>
+                <p id="recentTodaySummary" class="recent-sub">0건 · 합계 0개</p>
               </div>
               <button type="button" class="text-btn" id="goToHistoryBtn">전체 검색 →</button>
             </div>
+
+            <div class="scope-bar">
+              <label for="recentBatchScope">조회 차수</label>
+              <select id="recentBatchScope" class="select-input scope-select"></select>
+            </div>
+
             <div id="failedSyncBar" class="failed-sync-bar" hidden>
               <span id="failedSyncText">저장 실패 항목이 있습니다.</span>
               <button type="button" class="retry-all-btn" id="retryFailedBtn">재시도</button>
@@ -286,7 +359,7 @@
           <div class="records-surface">
             <div class="table-head-row" aria-hidden="true">
               <span>입고일</span>
-              <span>상품명</span>
+              <span>제품명 / 바코드</span>
               <span>팔레트 번호</span>
               <span>타입</span>
               <span class="col-right">수량</span>
@@ -299,8 +372,98 @@
           </div>
         </section>
 
-        <!-- ===================== 3. 재고 현황 대시보드 탭 ===================== -->
+        <!-- ===================== 3. PC 전용 입고 리스트 관리 탭 (엑셀 업로드 & 차수 관리) ===================== -->
+        <section id="tab-plan" class="tab-panel" aria-label="입고 리스트 관리">
+          <!-- 엑셀 업로드 카드 -->
+          <div class="card plan-upload-card">
+            <div class="compact-head">
+              <div>
+                <h2>입고 리스트 엑셀 업로드</h2>
+                <p class="plan-sub-desc">필수 열: <strong>날짜, 바코드, 제품명, 수량, 입고업체명</strong> (중복 바코드 자동 합산 · 차수 자동 부여)</p>
+              </div>
+              <button type="button" class="secondary-inline-btn" id="downloadTemplateBtn">샘플 엑셀 다운로드</button>
+            </div>
+
+            <label class="dropzone" id="excelDropzone" for="excelFileInput">
+              <input type="file" id="excelFileInput" accept=".xlsx,.xls,.csv" hidden />
+              <div class="dropzone-icon" aria-hidden="true">📄</div>
+              <div class="dropzone-title">엑셀 파일(.xlsx, .xls, .csv)을 선택하거나 여기로 끌어다 놓으세요</div>
+              <div class="dropzone-sub">같은 날짜·업체·바코드 중복 행은 수량이 자동 병합되며, 기존 차수가 있으면 다음 차수로 등록됩니다.</div>
+            </label>
+
+            <!-- 파싱 오류 안내 -->
+            <div id="uploadErrorBox" class="upload-error-box" hidden></div>
+
+            <!-- 업로드 미리보기 & 확정 패널 -->
+            <div id="uploadPreviewPanel" class="upload-preview" hidden>
+              <div class="upload-preview-head">
+                <div>
+                  <h3 id="uploadPreviewTitle">업로드 미리보기</h3>
+                  <p id="uploadSummaryText" class="recent-sub"></p>
+                </div>
+                <div class="preview-actions">
+                  <button type="button" class="secondary-inline-btn" id="cancelUploadBtn">취소</button>
+                  <button type="button" class="primary-inline-btn" id="confirmUploadBtn">시트에 업로드 확정</button>
+                </div>
+              </div>
+              <div id="uploadBatchPreviewChips" class="chip-row"></div>
+              <div class="plan-table-wrap">
+                <table class="plan-table">
+                  <thead>
+                    <tr>
+                      <th>날짜</th>
+                      <th>입고업체명</th>
+                      <th>부여 차수</th>
+                      <th>바코드</th>
+                      <th>제품명</th>
+                      <th class="col-right">예정수량</th>
+                    </tr>
+                  </thead>
+                  <tbody id="uploadPreviewTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- 업로드된 차수 목록 관리 카드 -->
+          <div class="card plan-manage-card">
+            <div class="plan-manage-head">
+              <div>
+                <h2>등록된 입고 리스트 (차수별 관리)</h2>
+                <p id="planManageSummary" class="recent-sub">총 0개 차수</p>
+              </div>
+              <div class="plan-manage-filters">
+                <select id="planStatusFilter" class="select-input">
+                  <option value="all">전체 상태</option>
+                  <option value="active">대기 / 작업중</option>
+                  <option value="done">완료</option>
+                </select>
+                <input
+                  type="search"
+                  id="planSearchInput"
+                  class="text-input"
+                  placeholder="날짜, 업체, 바코드, 제품명 검색"
+                  autocomplete="off"
+                />
+              </div>
+            </div>
+
+            <div id="planBatchList" class="plan-batch-list">
+              <div class="empty-state">등록된 입고 리스트가 없습니다. 위에서 엑셀 파일을 업로드해 주세요.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== 4. 재고 현황 대시보드 탭 (조회 차수 연동) ===================== -->
         <section id="tab-dashboard" class="tab-panel" aria-labelledby="nav-dashboard">
+          <!-- 조회 차수 선택 카드 -->
+          <div class="card scope-card">
+            <div class="scope-bar">
+              <label for="dashboardBatchScope">조회 차수</label>
+              <select id="dashboardBatchScope" class="select-input scope-select"></select>
+            </div>
+          </div>
+
           <div class="kpi-grid">
             <div class="kpi-card kpi-accent">
               <span class="kpi-label">총 재고 수량</span>
@@ -362,10 +525,15 @@
           <div id="dashboardList" class="group-list"></div>
         </section>
 
-        <!-- ===================== 4. 이력 검색 탭 ===================== -->
+        <!-- ===================== 5. 이력 검색 탭 (조회 차수 연동) ===================== -->
         <section id="tab-history" class="tab-panel" aria-labelledby="nav-history">
           <div class="card search-card">
-            <label class="sr-only" for="historySearch">상품명, 팔레트 번호, 팔레트 타입, 업체명 검색</label>
+            <div class="scope-bar scope-bar-search">
+              <label for="historyBatchScope">조회 차수</label>
+              <select id="historyBatchScope" class="select-input scope-select"></select>
+            </div>
+
+            <label class="sr-only" for="historySearch">제품명, 바코드, 팔레트 번호, 팔레트 타입, 업체명 검색</label>
             <div class="search-bar">
               <svg class="search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="11" cy="11" r="8" />
@@ -375,7 +543,7 @@
                 type="search"
                 id="historySearch"
                 class="search-input"
-                placeholder="상품명, 팔레트, 타입, 업체 즉시 검색"
+                placeholder="제품명, 바코드, 팔레트, 타입, 업체 즉시 검색"
                 autocomplete="off"
               />
               <button type="button" class="clear-search-btn" id="clearSearchBtn" hidden aria-label="검색어 지우기">×</button>
@@ -408,7 +576,7 @@
           <div class="records-surface">
             <div class="table-head-row" aria-hidden="true">
               <span>입고일</span>
-              <span>상품명</span>
+              <span>제품명 / 바코드</span>
               <span>팔레트 번호</span>
               <span>타입</span>
               <span class="col-right">수량</span>
@@ -455,7 +623,74 @@
       </nav>
     </div>
 
-    <!-- 입고 정보 수정 모달 -->
+    <!-- 작업 차수 입고 현황 모달 (품목 선택 가능) -->
+    <div id="planProgressModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="planProgressModalTitle">
+      <div class="modal-sheet modal-sheet-lg">
+        <div class="modal-head">
+          <h3 id="planProgressModalTitle">입고 리스트 진행 현황</h3>
+          <button type="button" class="close-modal-btn" id="closePlanProgressBtn" aria-label="현황 닫기">×</button>
+        </div>
+        <div class="progress-modal-body">
+          <div class="progress-summary-strip" id="progressModalSummary"></div>
+          <div class="progress-filter-pills" role="tablist" aria-label="품목 상태 필터">
+            <button type="button" class="mini-tab-btn is-active" data-progress-filter="all">전체</button>
+            <button type="button" class="mini-tab-btn" data-progress-filter="remaining">미입고</button>
+            <button type="button" class="mini-tab-btn" data-progress-filter="done">완료</button>
+            <button type="button" class="mini-tab-btn" data-progress-filter="exception">예외</button>
+          </div>
+          <div id="planProgressItemList" class="progress-item-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 입고 리스트 품목 수정 모달 (PC 관리용) -->
+    <div id="editPlanItemModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="editPlanItemModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h3 id="editPlanItemModalTitle">입고 리스트 품목 수정</h3>
+          <button type="button" class="close-modal-btn" id="closeEditPlanItemBtn" aria-label="닫기">×</button>
+        </div>
+        <form id="editPlanItemForm" class="edit-body" novalidate>
+          <div class="field-group">
+            <label class="field-label" for="editPlanBarcode">바코드 <span class="req">*</span></label>
+            <input type="text" id="editPlanBarcode" class="text-input" required />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="editPlanProductName">제품명 <span class="req">*</span></label>
+            <input type="text" id="editPlanProductName" class="text-input" required />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="editPlanQty">예정 수량 <span class="req">*</span></label>
+            <input type="number" id="editPlanQty" class="text-input" inputmode="numeric" min="1" step="1" required />
+          </div>
+          <div class="settings-actions">
+            <button type="button" class="secondary-btn" id="cancelEditPlanItemBtn">취소</button>
+            <button type="submit" class="primary-btn" id="saveEditPlanItemBtn">수정 저장</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 차수 전체 삭제 보호 모달 (안 B: 실입고 존재 시 선택 삭제) -->
+    <div id="deleteBatchModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="deleteBatchModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-head modal-head-danger">
+          <h3 id="deleteBatchModalTitle">입고 차수 삭제 확인</h3>
+          <button type="button" class="close-modal-btn" id="closeDeleteBatchBtn" aria-label="닫기">×</button>
+        </div>
+        <div class="edit-body">
+          <p id="deleteBatchInfoText" class="delete-info-text"></p>
+          <div id="deleteBatchWarningBox" class="upload-error-box" hidden></div>
+          <div class="delete-choice-stack">
+            <button type="button" class="secondary-btn" id="cancelDeleteBatchBtn">취소 (삭제 안 함)</button>
+            <button type="button" class="warn-btn" id="deletePlanOnlyBtn">예정 리스트만 삭제 (실입고 보존)</button>
+            <button type="button" class="danger-btn" id="deletePlanAndActualBtn" hidden>예정 리스트 + 해당 차수 실입고 모두 삭제</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 실입고 내역 수정 모달 -->
     <div id="editModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
       <div class="modal-sheet">
         <div class="modal-head">
@@ -463,9 +698,15 @@
           <button type="button" class="close-modal-btn" id="closeEditModalBtn" aria-label="수정 닫기">×</button>
         </div>
         <form id="editForm" class="edit-body" novalidate>
-          <div class="field-group">
-            <label class="field-label" for="editProductName">상품명 <span class="req">*</span></label>
-            <input type="text" id="editProductName" class="text-input" list="productSuggestions" required />
+          <div class="form-row-2col">
+            <div class="field-group">
+              <label class="field-label" for="editBarcode">바코드</label>
+              <input type="text" id="editBarcode" class="text-input" placeholder="바코드 (선택)" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="editProductName">제품명 <span class="req">*</span></label>
+              <input type="text" id="editProductName" class="text-input" list="productSuggestions" required />
+            </div>
           </div>
 
           <div class="form-row-pallet">
@@ -582,9 +823,10 @@
     <!-- 토스트 알림 -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <!-- 바코드 스캔 라이브러리 (html5-qrcode) -->
+    <!-- 엑셀 파싱/생성 (SheetJS) & 바코드 스캔 (html5-qrcode) -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-    <script src="./config.js?v=1.3.3"></script>
-    <script src="./app.js?v=1.3.3"></script>
+    <script src="./config.js?v=2.0.0"></script>
+    <script src="./app.js?v=2.0.0"></script>
   </body>
 </html>
