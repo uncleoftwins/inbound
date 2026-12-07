@@ -4,6 +4,7 @@
   const STORAGE_KEY_API = 'wms_gas_api_url';
   const STORAGE_KEY_AUTO_PALLET = 'wms_auto_pallet_v1';
   const STORAGE_KEY_ACTIVE_BATCH = 'wms_active_batch_id_v2';
+  const STORAGE_KEY_EXPORT_EMAIL = 'wms_last_export_email_v1';
   const PRESET_PALLET_TYPES = ['N11', 'EL18', 'EL19', '11A', '18F'];
 
   const SCOPE_CURRENT = '__CURRENT__';
@@ -42,6 +43,8 @@
     pendingDeleteBatchId: null,
     pendingDeleteActualsBatchId: null,
     isDeletingBatchActuals: false,
+    exportEmailBatchId: null,
+    isSendingExportEmail: false,
     parsedUpload: null,
     isUploadingPlan: false,
     openPlanBatchIds: new Set(),
@@ -77,6 +80,7 @@
     setTodayDate();
     syncPalletTypeUI(false);
     syncEditPalletTypeUI(false);
+    updateExportButtonsForDevice();
     updateApiBanner();
     updateQueueIndicators();
 
@@ -181,6 +185,8 @@
 
     // Dashboard
     dom.dashboardBatchScope = document.getElementById('dashboardBatchScope');
+    dom.dashboardExportPrimaryBtn = document.getElementById('dashboardExportPrimaryBtn');
+    dom.dashboardExportEmailBtn = document.getElementById('dashboardExportEmailBtn');
     dom.kpiTotalQty = document.getElementById('kpiTotalQty');
     dom.kpiRecordCount = document.getElementById('kpiRecordCount');
     dom.kpiPalletCount = document.getElementById('kpiPalletCount');
@@ -202,6 +208,8 @@
     // Plan Progress Modal
     dom.planProgressModal = document.getElementById('planProgressModal');
     dom.planProgressModalTitle = document.getElementById('planProgressModalTitle');
+    dom.progressExportPrimaryBtn = document.getElementById('progressExportPrimaryBtn');
+    dom.progressExportEmailBtn = document.getElementById('progressExportEmailBtn');
     dom.closePlanProgressBtn = document.getElementById('closePlanProgressBtn');
     dom.progressModalSummary = document.getElementById('progressModalSummary');
     dom.progressFilterButtons = Array.from(document.querySelectorAll('[data-progress-filter]'));
@@ -259,6 +267,20 @@
     dom.scannerStatusText = document.getElementById('scannerStatusText');
     dom.photoScanBtn = document.getElementById('photoScanBtn');
     dom.barcodeFileInput = document.getElementById('barcodeFileInput');
+
+    // Export Email Modal
+    dom.exportEmailModal = document.getElementById('exportEmailModal');
+    dom.closeExportEmailBtn = document.getElementById('closeExportEmailBtn');
+    dom.exportEmailForm = document.getElementById('exportEmailForm');
+    dom.exportEmailBatchTitle = document.getElementById('exportEmailBatchTitle');
+    dom.exportEmailBatchMeta = document.getElementById('exportEmailBatchMeta');
+    dom.exportEmailFileName = document.getElementById('exportEmailFileName');
+    dom.exportEmailUnsyncedWarn = document.getElementById('exportEmailUnsyncedWarn');
+    dom.exportEmailTo = document.getElementById('exportEmailTo');
+    dom.exportEmailSubject = document.getElementById('exportEmailSubject');
+    dom.exportEmailMemo = document.getElementById('exportEmailMemo');
+    dom.exportEmailDownloadBtn = document.getElementById('exportEmailDownloadBtn');
+    dom.sendExportEmailBtn = document.getElementById('sendExportEmailBtn');
 
     // Settings Modal
     dom.settingsModal = document.getElementById('settingsModal');
@@ -343,6 +365,12 @@
     });
 
     dom.openPlanProgressBtn.addEventListener('click', openPlanProgressModal);
+    dom.progressExportPrimaryBtn.addEventListener('click', function () {
+      handlePrimaryBatchExport(state.activeBatchId);
+    });
+    dom.progressExportEmailBtn.addEventListener('click', function () {
+      openExportEmailModal(state.activeBatchId);
+    });
     dom.closePlanProgressBtn.addEventListener('click', closePlanProgressModal);
     dom.planProgressModal.addEventListener('click', function (e) {
       if (e.target === dom.planProgressModal) closePlanProgressModal();
@@ -482,6 +510,22 @@
       state.scopes.dashboard = dom.dashboardBatchScope.value;
       renderDashboard();
     });
+    dom.dashboardExportPrimaryBtn.addEventListener('click', function () {
+      const targetBatchId = resolveExportableDashboardBatchId();
+      if (!targetBatchId) {
+        showToast('특정 입고 차수를 선택해야 내보낼 수 있습니다.', 'error');
+        return;
+      }
+      handlePrimaryBatchExport(targetBatchId);
+    });
+    dom.dashboardExportEmailBtn.addEventListener('click', function () {
+      const targetBatchId = resolveExportableDashboardBatchId();
+      if (!targetBatchId) {
+        showToast('특정 입고 차수를 선택해야 이메일로 전송할 수 있습니다.', 'error');
+        return;
+      }
+      openExportEmailModal(targetBatchId);
+    });
     dom.historyBatchScope.addEventListener('change', function () {
       state.scopes.history = dom.historyBatchScope.value;
       renderHistory();
@@ -543,6 +587,19 @@
       if (e.target === dom.deleteBatchActualsModal) closeDeleteBatchActualsModal();
     });
     dom.confirmDeleteBatchActualsBtn.addEventListener('click', executeDeleteBatchActuals);
+
+    // 선택 차수 엑셀 이메일 전송 모달
+    dom.closeExportEmailBtn.addEventListener('click', closeExportEmailModal);
+    dom.exportEmailModal.addEventListener('click', function (e) {
+      if (e.target === dom.exportEmailModal) closeExportEmailModal();
+    });
+    dom.exportEmailDownloadBtn.addEventListener('click', function () {
+      if (!state.exportEmailBatchId) return;
+      exportBatchToExcelFile(state.exportEmailBatchId);
+    });
+    dom.exportEmailForm.addEventListener('submit', handleSendExportEmailSubmit);
+
+    window.addEventListener('resize', updateExportButtonsForDevice);
 
     // 실입고 수정 모달 & 액션 위임
     dom.closeEditModalBtn.addEventListener('click', closeEditModal);
@@ -954,6 +1011,9 @@
     const batch = findBatchById(state.activeBatchId);
     if (!batch) return;
     const stats = computeBatchStats(batch);
+    updateExportButtonsForDevice();
+    if (dom.progressExportPrimaryBtn) dom.progressExportPrimaryBtn.disabled = false;
+    if (dom.progressExportEmailBtn) dom.progressExportEmailBtn.disabled = false;
 
     dom.planProgressModalTitle.textContent = formatBatchLabel(batch) + ' 현황';
     dom.progressModalSummary.textContent =
@@ -1028,6 +1088,637 @@
         );
       })
       .join('');
+  }
+
+  /* ======================== 선택 차수 엑셀 내보내기 & 이메일 전송 ======================== */
+  function isMobileExportMode() {
+    const ua = navigator.userAgent || '';
+    const isMobileUa =
+      /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua) ||
+      (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+    const isSmallScreen = Boolean(window.matchMedia && window.matchMedia('(max-width: 767px)').matches);
+    return isMobileUa || (isTouchDevice() && isSmallScreen);
+  }
+
+  function updateExportButtonsForDevice() {
+    const mobileMode = isMobileExportMode();
+    const primaryLabel = mobileMode ? '이메일 전송' : '엑셀 저장';
+
+    if (dom.dashboardExportPrimaryBtn) {
+      dom.dashboardExportPrimaryBtn.textContent = primaryLabel;
+    }
+    if (dom.progressExportPrimaryBtn) {
+      dom.progressExportPrimaryBtn.textContent = primaryLabel;
+      dom.progressExportPrimaryBtn.title = mobileMode
+        ? '선택된 차수의 입고 현황 엑셀을 이메일로 전송합니다.'
+        : '선택된 차수의 입고 현황을 엑셀(.xlsx) 파일로 저장합니다.';
+    }
+    if (dom.dashboardExportEmailBtn) {
+      dom.dashboardExportEmailBtn.hidden = mobileMode;
+    }
+    if (dom.progressExportEmailBtn) {
+      dom.progressExportEmailBtn.hidden = mobileMode;
+    }
+    if (dom.exportEmailDownloadBtn) {
+      dom.exportEmailDownloadBtn.textContent = mobileMode ? '기기에 엑셀 저장' : 'PC에 엑셀 저장';
+    }
+  }
+
+  function resolveExportableDashboardBatchId() {
+    const scopeVal = state.scopes.dashboard || SCOPE_CURRENT;
+    if (scopeVal === SCOPE_ALL || scopeVal === SCOPE_LEGACY) return '';
+    if (scopeVal === SCOPE_CURRENT) {
+      const effectiveId = getEffectiveCurrentBatchId();
+      return effectiveId && findBatchById(effectiveId) ? effectiveId : '';
+    }
+    return findBatchById(scopeVal) ? scopeVal : '';
+  }
+
+  function updateDashboardExportBtnState() {
+    updateExportButtonsForDevice();
+    if (!dom.dashboardExportPrimaryBtn) return;
+
+    const targetBatchId = resolveExportableDashboardBatchId();
+    const batch = targetBatchId ? findBatchById(targetBatchId) : null;
+    const enabled = Boolean(batch);
+    const mobileMode = isMobileExportMode();
+
+    dom.dashboardExportPrimaryBtn.disabled = !enabled;
+    if (dom.dashboardExportEmailBtn) {
+      dom.dashboardExportEmailBtn.disabled = !enabled;
+    }
+
+    if (!enabled) {
+      const disabledTip = '특정 입고 차수를 선택해야 내보낼 수 있습니다.';
+      dom.dashboardExportPrimaryBtn.title = disabledTip;
+      if (dom.dashboardExportEmailBtn) dom.dashboardExportEmailBtn.title = disabledTip;
+    } else {
+      const label = formatBatchLabel(batch);
+      dom.dashboardExportPrimaryBtn.title = mobileMode
+        ? label + ' 입고 현황 엑셀 이메일 전송'
+        : label + ' 입고 현황 엑셀 저장';
+      if (dom.dashboardExportEmailBtn) {
+        dom.dashboardExportEmailBtn.title = label + ' 입고 현황 엑셀 이메일 전송';
+      }
+    }
+  }
+
+  function countUnsyncedForBatch(batchId) {
+    let pendingCount = 0;
+    let failedCount = 0;
+    if (!batchId) return { pendingCount: 0, failedCount: 0 };
+
+    state.records.forEach(function (r) {
+      if (r.batchId !== batchId) return;
+      if (r.syncStatus === 'pending') pendingCount += 1;
+      else if (r.syncStatus === 'failed') failedCount += 1;
+    });
+    return { pendingCount: pendingCount, failedCount: failedCount };
+  }
+
+  function buildBatchExportFileName(batch) {
+    const sanitize = function (val) {
+      return String(val || '')
+        .trim()
+        .replace(/[\\/:*?"<>|\s]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+    };
+    const parts = ['입고현황', sanitize(batch.date), sanitize(batch.vendor), sanitize(batch.round)].filter(Boolean);
+    return parts.join('_') + '.xlsx';
+  }
+
+  function forceColumnTextFormat(ws, colIndex, startRowIndex, endRowIndex) {
+    for (let r = startRowIndex; r <= endRowIndex; r++) {
+      const ref = XLSX.utils.encode_cell({ r: r, c: colIndex });
+      const cell = ws[ref];
+      if (cell && cell.v !== undefined && cell.v !== null && cell.v !== '') {
+        cell.t = 's';
+        cell.v = String(cell.v);
+        cell.z = '@';
+      }
+    }
+  }
+
+  function buildPalletBreakdownMapByKey(actuals) {
+    const map = new Map();
+    actuals.forEach(function (r) {
+      const key =
+        r.inboundType === '예외'
+          ? 'EX||' + String(r.barcode || '').trim() + '||' + String(r.productName || '').trim()
+          : 'BC||' + String(r.barcode || '').trim();
+      if (!map.has(key)) map.set(key, new Map());
+      const palletMap = map.get(key);
+      const palletLabel =
+        (r.palletNumber || '미지정') + (r.palletType ? '(' + r.palletType + ')' : '');
+      palletMap.set(palletLabel, (palletMap.get(palletLabel) || 0) + (Number(r.quantity) || 0));
+    });
+    return map;
+  }
+
+  function formatPalletBreakdown(palletMap) {
+    if (!palletMap || palletMap.size === 0) return '-';
+    return Array.from(palletMap.entries())
+      .sort(function (a, b) {
+        return compareKo(a[0], b[0]);
+      })
+      .map(function (entry) {
+        return entry[0] + ' ' + formatNumber(entry[1]) + '개';
+      })
+      .join(', ');
+  }
+
+  function buildBatchExportBundle(batchId) {
+    if (typeof XLSX === 'undefined') {
+      throw new Error('엑셀 라이브러리를 불러오는 중입니다. 잠시 후 다시 시도해 주세요.');
+    }
+
+    const batch = findBatchById(batchId);
+    if (!batch) {
+      throw new Error('선택된 입고 차수 정보를 찾을 수 없습니다.');
+    }
+
+    const stats = computeBatchStats(batch);
+    const actualsDesc = getActualRecordsForBatch(batchId);
+    const actuals = actualsDesc.slice().reverse();
+    const exportedAt = (state.today || getLocalKstToday()) + ' ' + getLocalTimeStr();
+    const fileName = buildBatchExportFileName(batch);
+    const unsynced = countUnsyncedForBatch(batchId);
+    const palletBreakdownByKey = buildPalletBreakdownMapByKey(actuals);
+
+    // 예외 입고 품목 집계
+    const exceptionGroupMap = new Map();
+    let exceptionTotalQty = 0;
+    stats.exceptionRecords.forEach(function (r) {
+      const qty = Number(r.quantity) || 0;
+      exceptionTotalQty += qty;
+      const bc = String(r.barcode || '').trim();
+      const name = String(r.productName || '').trim();
+      const key = bc + '||' + name;
+      if (!exceptionGroupMap.has(key)) {
+        exceptionGroupMap.set(key, { barcode: bc, productName: name, qty: 0 });
+      }
+      exceptionGroupMap.get(key).qty += qty;
+    });
+    const exceptionGroups = Array.from(exceptionGroupMap.values());
+
+    // 팔레트별 집계
+    const palletGroupMap = new Map();
+    actuals.forEach(function (r) {
+      const palletNo = r.palletNumber || '(팔레트 미지정)';
+      if (!palletGroupMap.has(palletNo)) {
+        palletGroupMap.set(palletNo, {
+          palletNumber: palletNo,
+          types: new Set(),
+          vendors: new Set(),
+          products: new Map(),
+          count: 0,
+          totalQty: 0,
+        });
+      }
+      const g = palletGroupMap.get(palletNo);
+      const qty = Number(r.quantity) || 0;
+      g.count += 1;
+      g.totalQty += qty;
+      if (r.palletType) g.types.add(r.palletType);
+      if (r.vendor) g.vendors.add(r.vendor);
+      const pName = r.productName || '(제품명 없음)';
+      g.products.set(pName, (g.products.get(pName) || 0) + qty);
+    });
+    const palletGroups = Array.from(palletGroupMap.values()).sort(function (a, b) {
+      return compareKo(a.palletNumber, b.palletNumber);
+    });
+
+    // 1) 시트 1: 입고현황요약
+    const summaryRows = [
+      ['입고 현황 요약 리포트'],
+      ['차수', formatBatchLabel(batch), '날짜', batch.date, '입고업체명', batch.vendor, '추출일시', exportedAt],
+      [
+        '총 예정수량',
+        stats.totalPlannedQty,
+        '총 실입고수량',
+        stats.totalActualQty,
+        '진행률',
+        stats.pct + '%',
+        '완료 품목',
+        stats.completedItemCount + ' / ' + stats.itemCount + '종',
+      ],
+      [
+        '실입고 건수',
+        stats.actualRecordCount,
+        '팔레트 수',
+        palletGroups.length,
+        '예외 입고',
+        stats.exceptionCount + '건 (' + formatNumber(exceptionTotalQty) + '개)',
+        '상태',
+        stats.status,
+      ],
+      [],
+      ['구분', '바코드', '제품명', '예정수량', '실입고수량', '차이(입고-예정)', '상태', '적재 팔레트'],
+    ];
+
+    const summaryDataStartRow = summaryRows.length;
+    stats.itemStats.forEach(function (st) {
+      let itemStatus = '미입고';
+      if (st.overQty > 0) itemStatus = '초과입고';
+      else if (st.isDone) itemStatus = '완료';
+      else if (st.receivedQty > 0) itemStatus = '부분입고';
+
+      const palletKey = 'BC||' + String(st.plan.barcode || '').trim();
+      summaryRows.push([
+        '정상',
+        String(st.plan.barcode || ''),
+        st.plan.productName,
+        st.plan.plannedQty,
+        st.receivedQty,
+        st.receivedQty - st.plan.plannedQty,
+        itemStatus,
+        formatPalletBreakdown(palletBreakdownByKey.get(palletKey)),
+      ]);
+    });
+
+    exceptionGroups.forEach(function (ex) {
+      const palletKey = 'EX||' + ex.barcode + '||' + ex.productName;
+      summaryRows.push([
+        '예외',
+        ex.barcode,
+        ex.productName,
+        0,
+        ex.qty,
+        ex.qty,
+        '예외입고',
+        formatPalletBreakdown(palletBreakdownByKey.get(palletKey)),
+      ]);
+    });
+
+    const summaryDataEndRow = summaryRows.length - 1;
+    summaryRows.push([
+      '합계',
+      '',
+      '예정 ' + stats.itemCount + '품목' + (exceptionGroups.length > 0 ? ' · 예외 ' + exceptionGroups.length + '종' : ''),
+      stats.totalPlannedQty,
+      stats.totalActualQty,
+      stats.totalActualQty - stats.totalPlannedQty,
+      stats.pct + '%',
+      '총 ' + palletGroups.length + '개 팔레트',
+    ]);
+
+    const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+    if (summaryDataEndRow >= summaryDataStartRow) {
+      forceColumnTextFormat(wsSummary, 1, summaryDataStartRow, summaryDataEndRow);
+    }
+    wsSummary['!cols'] = [
+      { wch: 10 },
+      { wch: 20 },
+      { wch: 30 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 36 },
+    ];
+
+    // 2) 시트 2: 실입고상세
+    const detailRows = [['No', '입고일', '구분', '바코드', '제품명', '수량', '팔레트 번호', '팔레트 타입', '업체 정보', '차수']];
+    if (actuals.length === 0) {
+      detailRows.push(['', '', '', '', '등록된 실입고 내역이 없습니다.', 0, '', '', batch.vendor, formatBatchLabel(batch)]);
+    } else {
+      actuals.forEach(function (r, idx) {
+        detailRows.push([
+          idx + 1,
+          r.date || '',
+          r.inboundType || '정상',
+          String(r.barcode || ''),
+          r.productName || '',
+          Number(r.quantity) || 0,
+          String(r.palletNumber || ''),
+          r.palletType || '',
+          r.vendor || '',
+          formatBatchLabel(batch),
+        ]);
+      });
+    }
+
+    const wsDetail = XLSX.utils.aoa_to_sheet(detailRows);
+    if (actuals.length > 0) {
+      forceColumnTextFormat(wsDetail, 3, 1, actuals.length);
+      forceColumnTextFormat(wsDetail, 6, 1, actuals.length);
+    }
+    wsDetail['!cols'] = [
+      { wch: 6 },
+      { wch: 12 },
+      { wch: 8 },
+      { wch: 20 },
+      { wch: 30 },
+      { wch: 10 },
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 16 },
+      { wch: 24 },
+    ];
+
+    // 3) 시트 3: 팔레트별집계
+    const palletRows = [['팔레트 번호', '팔레트 타입', '업체 정보', '품목 수', '입고 건수', '총 수량', '적재 품목 내역']];
+    if (palletGroups.length === 0) {
+      palletRows.push(['(내역 없음)', '', batch.vendor, 0, 0, 0, '등록된 실입고 내역이 없습니다.']);
+    } else {
+      palletGroups.forEach(function (g) {
+        const itemsText = Array.from(g.products.entries())
+          .sort(function (a, b) {
+            return b[1] - a[1] || compareKo(a[0], b[0]);
+          })
+          .map(function (entry) {
+            return entry[0] + ': ' + formatNumber(entry[1]) + '개';
+          })
+          .join(', ');
+
+        palletRows.push([
+          String(g.palletNumber),
+          Array.from(g.types).join(', '),
+          Array.from(g.vendors).join(', '),
+          g.products.size,
+          g.count,
+          g.totalQty,
+          itemsText,
+        ]);
+      });
+      palletRows.push([
+        '합계',
+        '',
+        '',
+        '',
+        actuals.length,
+        stats.totalActualQty,
+        '총 ' + palletGroups.length + '개 팔레트',
+      ]);
+    }
+
+    const wsPallet = XLSX.utils.aoa_to_sheet(palletRows);
+    if (palletGroups.length > 0) {
+      forceColumnTextFormat(wsPallet, 0, 1, palletGroups.length);
+    }
+    wsPallet['!cols'] = [
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 18 },
+      { wch: 10 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 48 },
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsSummary, '입고현황요약');
+    XLSX.utils.book_append_sheet(wb, wsDetail, '실입고상세');
+    XLSX.utils.book_append_sheet(wb, wsPallet, '팔레트별집계');
+
+    const defaultSubject = '[입고현황] ' + formatBatchLabel(batch);
+    const summaryText = [
+      '• 차수: ' + formatBatchLabel(batch),
+      '• 상태: ' + stats.status + ' (진행률 ' + stats.pct + '%)',
+      '• 수량: 실입고 ' + formatNumber(stats.totalActualQty) + '개 / 예정 ' + formatNumber(stats.totalPlannedQty) + '개',
+      '• 품목: 완료 ' + stats.completedItemCount + ' / ' + stats.itemCount + '종' +
+        (stats.exceptionCount > 0 ? ' (예외 ' + stats.exceptionCount + '건 · ' + formatNumber(exceptionTotalQty) + '개)' : ''),
+      '• 팔레트: ' + formatNumber(palletGroups.length) + '개 · 실입고 건수 ' + formatNumber(stats.actualRecordCount) + '건',
+      '• 추출일시: ' + exportedAt,
+    ].join('\n');
+
+    return {
+      wb: wb,
+      fileName: fileName,
+      batch: batch,
+      stats: stats,
+      exportedAt: exportedAt,
+      defaultSubject: defaultSubject,
+      summaryText: summaryText,
+      pendingCount: unsynced.pendingCount,
+      failedCount: unsynced.failedCount,
+      palletCount: palletGroups.length,
+      exceptionTotalQty: exceptionTotalQty,
+    };
+  }
+
+  function handlePrimaryBatchExport(batchId) {
+    if (!batchId || !findBatchById(batchId)) {
+      showToast('내보낼 입고 차수를 먼저 선택해 주세요.', 'error');
+      return;
+    }
+    if (isMobileExportMode()) {
+      openExportEmailModal(batchId);
+    } else {
+      exportBatchToExcelFile(batchId);
+    }
+  }
+
+  function exportBatchToExcelFile(batchId) {
+    try {
+      const bundle = buildBatchExportBundle(batchId);
+      if (bundle.pendingCount > 0 || bundle.failedCount > 0) {
+        const proceed = window.confirm(
+          '현재 이 차수에 시트 미동기화 항목(저장 중 ' +
+            bundle.pendingCount +
+            '건, 실패 ' +
+            bundle.failedCount +
+            '건)이 있습니다.\n화면 기준 현재 데이터로 엑셀 파일을 저장할까요?'
+        );
+        if (!proceed) return;
+      }
+
+      XLSX.writeFile(bundle.wb, bundle.fileName);
+      showToast('엑셀 파일을 저장했습니다: ' + bundle.fileName, 'success');
+    } catch (err) {
+      showToast('엑셀 저장 실패: ' + extractErrorMessage(err), 'error');
+    }
+  }
+
+  function loadSavedExportEmail() {
+    try {
+      return (localStorage.getItem(STORAGE_KEY_EXPORT_EMAIL) || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveExportEmail(emailStr) {
+    try {
+      if (emailStr) localStorage.setItem(STORAGE_KEY_EXPORT_EMAIL, emailStr);
+    } catch (e) {}
+  }
+
+  function openExportEmailModal(batchId) {
+    const batch = findBatchById(batchId);
+    if (!batch) {
+      showToast('내보낼 입고 차수를 먼저 선택해 주세요.', 'error');
+      return;
+    }
+
+    const stats = computeBatchStats(batch);
+    const unsynced = countUnsyncedForBatch(batchId);
+    const fileName = buildBatchExportFileName(batch);
+
+    state.exportEmailBatchId = batchId;
+    updateExportButtonsForDevice();
+
+    dom.exportEmailBatchTitle.textContent = formatBatchLabel(batch);
+    dom.exportEmailBatchMeta.textContent =
+      '입고 ' +
+      formatNumber(stats.totalActualQty) +
+      ' / 예정 ' +
+      formatNumber(stats.totalPlannedQty) +
+      '개 (' +
+      stats.pct +
+      '%) · 완료 ' +
+      stats.completedItemCount +
+      '/' +
+      stats.itemCount +
+      '품목' +
+      (stats.exceptionCount > 0 ? ' · 예외 ' + stats.exceptionCount + '건' : '');
+    dom.exportEmailFileName.textContent = '📎 ' + fileName;
+
+    if (unsynced.pendingCount > 0 || unsynced.failedCount > 0) {
+      dom.exportEmailUnsyncedWarn.hidden = false;
+      dom.exportEmailUnsyncedWarn.textContent =
+        '⚠️ 이 차수에 시트 미동기화 항목(저장 중 ' +
+        unsynced.pendingCount +
+        '건, 실패 ' +
+        unsynced.failedCount +
+        '건)이 있습니다. 현재 화면에 표시된 기준으로 엑셀이 생성됩니다.';
+    } else {
+      dom.exportEmailUnsyncedWarn.hidden = true;
+      dom.exportEmailUnsyncedWarn.textContent = '';
+    }
+
+    dom.exportEmailTo.value = loadSavedExportEmail();
+    dom.exportEmailSubject.value = '[입고현황] ' + formatBatchLabel(batch);
+    dom.exportEmailMemo.value = '';
+
+    dom.sendExportEmailBtn.disabled = false;
+    dom.sendExportEmailBtn.textContent = '이메일 전송';
+    dom.exportEmailDownloadBtn.disabled = false;
+    dom.exportEmailModal.hidden = false;
+
+    setTimeout(function () {
+      if (!dom.exportEmailTo.value.trim()) {
+        dom.exportEmailTo.focus();
+      }
+    }, 60);
+  }
+
+  function closeExportEmailModal() {
+    if (state.isSendingExportEmail) return;
+    state.exportEmailBatchId = null;
+    dom.exportEmailModal.hidden = true;
+  }
+
+  async function handleSendExportEmailSubmit(e) {
+    e.preventDefault();
+    if (state.isSendingExportEmail) return;
+
+    if (!state.apiUrl) {
+      showToast('먼저 상단 ⚙ 버튼에서 Apps Script API 주소를 설정해 주세요.', 'error');
+      openSettingsModal();
+      return;
+    }
+
+    const batchId = state.exportEmailBatchId;
+    if (!batchId || !findBatchById(batchId)) {
+      showToast('선택된 입고 차수 정보를 찾을 수 없습니다.', 'error');
+      closeExportEmailModal();
+      return;
+    }
+
+    const rawTo = dom.exportEmailTo.value.trim();
+    const recipients = rawTo
+      .split(/[,;\s]+/)
+      .map(function (addr) {
+        return addr.trim();
+      })
+      .filter(Boolean);
+
+    if (recipients.length === 0) {
+      showToast('받는 사람 이메일 주소를 입력해 주세요.', 'error');
+      dom.exportEmailTo.focus();
+      return;
+    }
+    if (recipients.length > 10) {
+      showToast('수신자는 한 번에 최대 10명까지 입력할 수 있습니다.', 'error');
+      dom.exportEmailTo.focus();
+      return;
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const invalidEmails = recipients.filter(function (addr) {
+      return !emailRegex.test(addr);
+    });
+    if (invalidEmails.length > 0) {
+      showToast('이메일 형식을 확인해 주세요: ' + invalidEmails.join(', '), 'error');
+      dom.exportEmailTo.focus();
+      return;
+    }
+
+    const subject = dom.exportEmailSubject.value.trim();
+    if (!subject) {
+      showToast('메일 제목을 입력해 주세요.', 'error');
+      dom.exportEmailSubject.focus();
+      return;
+    }
+
+    const normalizedTo = recipients.join(', ');
+    saveExportEmail(normalizedTo);
+
+    let bundle;
+    let fileBase64;
+    try {
+      bundle = buildBatchExportBundle(batchId);
+      fileBase64 = XLSX.write(bundle.wb, { bookType: 'xlsx', type: 'base64' });
+    } catch (err) {
+      showToast('엑셀 생성 실패: ' + extractErrorMessage(err), 'error');
+      return;
+    }
+
+    const memo = dom.exportEmailMemo.value.trim();
+    const bodyLines = [];
+    if (memo) {
+      bodyLines.push(memo);
+      bodyLines.push('');
+      bodyLines.push('----------------------------------------');
+    }
+    bodyLines.push('[입고 현황 요약]');
+    bodyLines.push(bundle.summaryText);
+    bodyLines.push('');
+    bodyLines.push('첨부 파일: ' + bundle.fileName);
+    bodyLines.push('(포함 시트: 입고현황요약 / 실입고상세 / 팔레트별집계)');
+
+    state.isSendingExportEmail = true;
+    dom.sendExportEmailBtn.disabled = true;
+    dom.sendExportEmailBtn.textContent = '전송 중...';
+    dom.exportEmailDownloadBtn.disabled = true;
+
+    try {
+      await fetchJsonPost(state.apiUrl, {
+        action: 'sendBatchExcelEmail',
+        to: normalizedTo,
+        subject: subject,
+        body: bodyLines.join('\n'),
+        fileName: bundle.fileName,
+        fileBase64: fileBase64,
+      });
+
+      state.isSendingExportEmail = false;
+      closeExportEmailModal();
+      showToast(
+        '이메일을 전송했습니다 (' +
+          (recipients.length === 1 ? recipients[0] : recipients[0] + ' 외 ' + (recipients.length - 1) + '명') +
+          ')',
+        'success'
+      );
+    } catch (err) {
+      showToast('이메일 전송 실패: ' + extractErrorMessage(err), 'error');
+    } finally {
+      state.isSendingExportEmail = false;
+      dom.sendExportEmailBtn.disabled = false;
+      dom.sendExportEmailBtn.textContent = '이메일 전송';
+      dom.exportEmailDownloadBtn.disabled = false;
+    }
   }
 
   /* ======================== PC 전용 엑셀 업로드 & 차수 관리 ======================== */
@@ -1461,6 +2152,8 @@
           '</div>' +
           '</div>' +
           '<div class="plan-batch-head-right">' +
+          '<button type="button" class="row-action-btn is-export" data-plan-action="export-excel" data-batch-id="' + escapeHtml(s.batch.batchId) + '">엑셀 저장</button>' +
+          '<button type="button" class="row-action-btn" data-plan-action="export-email" data-batch-id="' + escapeHtml(s.batch.batchId) + '">이메일</button>' +
           '<button type="button" class="row-action-btn is-primary" data-plan-action="start-work" data-batch-id="' + escapeHtml(s.batch.batchId) + '">작업 시작</button>' +
           '<button type="button" class="row-action-btn is-danger" data-plan-action="delete-batch" data-batch-id="' + escapeHtml(s.batch.batchId) + '">차수 전체 삭제</button>' +
           '</div>' +
@@ -1500,6 +2193,16 @@
     if (action === 'start-work') {
       selectActiveBatch(actionEl.dataset.batchId, true);
       switchTab('inbound');
+      return;
+    }
+
+    if (action === 'export-excel') {
+      exportBatchToExcelFile(actionEl.dataset.batchId);
+      return;
+    }
+
+    if (action === 'export-email') {
+      openExportEmailModal(actionEl.dataset.batchId);
       return;
     }
 
@@ -2094,6 +2797,7 @@
   function renderAllViews() {
     populateAutocomplete();
     populateBatchScopeSelects();
+    updateDashboardExportBtnState();
     renderInboundGateAndWork();
     renderRecentInbound();
     if (state.activeTab === 'plan') renderPlanManagement();
@@ -2909,6 +3613,7 @@
 
   /* ======================== 재고 현황 대시보드 (차수 범위 연동) ======================== */
   function renderDashboard() {
+    updateDashboardExportBtnState();
     const scopedRecords = resolveScopedRecords(state.scopes.dashboard);
 
     // 선택된 차수 기준으로 필터 드롭다운 동적 구성

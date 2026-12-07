@@ -628,6 +628,68 @@ body {
   }
 }
 
+.scope-bar-dashboard {
+  flex-wrap: wrap;
+}
+
+.scope-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.export-inline-btn,
+.export-secondary-btn {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.export-inline-btn {
+  border: 1px solid #86efac;
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.export-inline-btn:hover:not(:disabled) {
+  background: #dcfce7;
+  border-color: #4ade80;
+}
+
+.export-secondary-btn {
+  border: 1px solid #bfdbfe;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.export-secondary-btn:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.export-inline-btn:disabled,
+.export-secondary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+@media (max-width: 520px) {
+  .scope-bar-dashboard .scope-export-actions {
+    margin-left: auto;
+  }
+}
+
 /* ======================== 컴팩트 입고 폼 ======================== */
 .form-card {
   padding: 12px;
@@ -1906,6 +1968,93 @@ body {
   background: #facc15;
   border-color: #facc15;
   color: #0f172a;
+}
+
+.mini-head-btn.is-export {
+  background: #16a34a;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+
+.mini-head-btn.is-export:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.mini-head-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.row-action-btn.is-export {
+  background: var(--success-soft);
+  border-color: #86efac;
+  color: var(--success);
+}
+
+.row-action-btn.is-export:hover {
+  background: #dcfce7;
+  border-color: #4ade80;
+}
+
+.export-summary-card {
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.export-summary-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.export-summary-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.export-file-chip {
+  display: inline-block;
+  margin-top: 7px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--success-soft);
+  border: 1px solid #bbf7d0;
+  color: var(--success);
+  font-size: 11px;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.field-help {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.export-memo-input {
+  height: auto;
+  min-height: 74px;
+  padding: 9px 11px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.export-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.export-modal-actions .secondary-btn,
+.export-modal-actions .primary-btn {
+  height: 44px;
+  font-size: 13px;
 }
 
 .close-modal-btn {

@@ -8,8 +8,8 @@
     <meta name="apple-mobile-web-app-title" content="물류 입고" />
     <meta name="theme-color" content="#0f172a" />
     <title>물류 입고 · 재고 관리</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=2.0.1" />
-    <link rel="stylesheet" href="./styles.css?v=2.0.1" />
+    <link rel="manifest" href="./manifest.webmanifest?v=2.0.2" />
+    <link rel="stylesheet" href="./styles.css?v=2.0.2" />
   </head>
   <body>
     <div class="app-shell">
@@ -467,9 +467,29 @@
         <section id="tab-dashboard" class="tab-panel" aria-labelledby="nav-dashboard">
           <!-- 조회 차수 선택 카드 -->
           <div class="card scope-card">
-            <div class="scope-bar">
+            <div class="scope-bar scope-bar-dashboard">
               <label for="dashboardBatchScope">조회 차수</label>
               <select id="dashboardBatchScope" class="select-input scope-select"></select>
+              <div class="scope-export-actions">
+                <button
+                  type="button"
+                  class="export-inline-btn"
+                  id="dashboardExportPrimaryBtn"
+                  disabled
+                  title="특정 차수를 선택해야 내보낼 수 있습니다."
+                >
+                  엑셀 저장
+                </button>
+                <button
+                  type="button"
+                  class="export-secondary-btn"
+                  id="dashboardExportEmailBtn"
+                  disabled
+                  title="선택된 차수의 입고 현황 엑셀을 이메일로 전송합니다."
+                >
+                  이메일
+                </button>
+              </div>
             </div>
           </div>
 
@@ -637,7 +657,11 @@
       <div class="modal-sheet modal-sheet-lg">
         <div class="modal-head">
           <h3 id="planProgressModalTitle">입고 리스트 진행 현황</h3>
-          <button type="button" class="close-modal-btn" id="closePlanProgressBtn" aria-label="현황 닫기">×</button>
+          <div class="modal-head-actions">
+            <button type="button" class="mini-head-btn is-export" id="progressExportPrimaryBtn">엑셀 저장</button>
+            <button type="button" class="mini-head-btn" id="progressExportEmailBtn">이메일</button>
+            <button type="button" class="close-modal-btn" id="closePlanProgressBtn" aria-label="현황 닫기">×</button>
+          </div>
         </div>
         <div class="progress-modal-body">
           <div class="progress-summary-strip" id="progressModalSummary"></div>
@@ -823,6 +847,65 @@
       </div>
     </div>
 
+    <!-- 선택 차수 입고 현황 엑셀 이메일 전송 모달 -->
+    <div id="exportEmailModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="exportEmailModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h3 id="exportEmailModalTitle">입고 현황 엑셀 이메일 전송</h3>
+          <button type="button" class="close-modal-btn" id="closeExportEmailBtn" aria-label="닫기">×</button>
+        </div>
+        <form id="exportEmailForm" class="edit-body" novalidate>
+          <div class="export-summary-card">
+            <div class="export-summary-title" id="exportEmailBatchTitle">-</div>
+            <div class="export-summary-meta" id="exportEmailBatchMeta">-</div>
+            <div class="export-file-chip" id="exportEmailFileName">-</div>
+          </div>
+
+          <div id="exportEmailUnsyncedWarn" class="upload-error-box" hidden></div>
+
+          <div class="field-group">
+            <label class="field-label" for="exportEmailTo">받는 사람 이메일 <span class="req">*</span></label>
+            <input
+              type="text"
+              id="exportEmailTo"
+              class="text-input"
+              inputmode="email"
+              placeholder="example@company.com (쉼표로 여러 명 입력 가능)"
+              autocomplete="email"
+              required
+            />
+            <p class="field-help">최근 발송한 이메일 주소가 자동으로 기억됩니다.</p>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="exportEmailSubject">메일 제목 <span class="req">*</span></label>
+            <input
+              type="text"
+              id="exportEmailSubject"
+              class="text-input"
+              placeholder="[입고현황] ..."
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="exportEmailMemo">추가 메모 (선택)</label>
+            <textarea
+              id="exportEmailMemo"
+              class="text-input export-memo-input"
+              rows="3"
+              placeholder="전달할 특이사항이 있으면 입력하세요. (차수 요약 내용은 본문에 자동 포함됩니다)"
+            ></textarea>
+          </div>
+
+          <div class="export-modal-actions">
+            <button type="button" class="secondary-btn" id="exportEmailDownloadBtn">기기에 엑셀 저장</button>
+            <button type="submit" class="primary-btn" id="sendExportEmailBtn">이메일 전송</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- GAS API 주소 설정 모달 -->
     <div id="settingsModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
       <div class="modal-sheet">
@@ -854,7 +937,7 @@
     <!-- 엑셀 파싱/생성 (SheetJS) & 바코드 스캔 (html5-qrcode) -->
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-    <script src="./config.js?v=2.0.1"></script>
-    <script src="./app.js?v=2.0.1"></script>
+    <script src="./config.js?v=2.0.2"></script>
+    <script src="./app.js?v=2.0.2"></script>
   </body>
 </html>
