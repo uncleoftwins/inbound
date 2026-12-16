@@ -74,6 +74,7 @@
   function initApp() {
     cacheDom();
     bindEvents();
+    bindZoomPrevention();
     state.apiUrl = resolveInitialApiUrl();
     restoreAutoPalletPref();
     state.activeBatchId = loadSavedActiveBatchId();
@@ -790,6 +791,7 @@
     const batch = findBatchById(batchId);
     if (!batch) return;
 
+    const isChanged = state.activeBatchId !== batch.batchId;
     state.activeBatchId = batch.batchId;
     saveActiveBatchId(batch.batchId);
 
@@ -799,6 +801,9 @@
     dom.barcodeInput.value = '';
     dom.exceptionProductName.value = '';
     clearExceptionProductError();
+    if (isChanged) {
+      dom.palletNumber.value = '';
+    }
     if (dom.autoPalletToggle.checked && !dom.palletNumber.value.trim()) {
       applyNextPalletNumber(false);
     }
@@ -816,6 +821,7 @@
     saveActiveBatchId('');
     dom.barcodeInput.value = '';
     dom.exceptionProductName.value = '';
+    dom.palletNumber.value = '';
     updateBarcodeMatchUI();
   }
 
@@ -2471,7 +2477,38 @@
     });
   }
 
+  /* ======================== 모바일 더블탭 · 핀치 확대 방지 ======================== */
+  function bindZoomPrevention() {
+    const prevent = function (e) {
+      if (e.cancelable) e.preventDefault();
+    };
+
+    // 더블탭/더블클릭 확대 차단 (버튼 연타 클릭에는 영향 없음)
+    document.addEventListener('dblclick', prevent, { passive: false });
+
+    // iOS Safari 핀치 제스처 확대 차단
+    document.addEventListener('gesturestart', prevent, { passive: false });
+    document.addEventListener('gesturechange', prevent, { passive: false });
+    document.addEventListener('gestureend', prevent, { passive: false });
+
+    // 두 손가락 이상 멀티터치 핀치 확대 차단 (단일 손가락 스크롤/탭은 정상 허용)
+    document.addEventListener(
+      'touchmove',
+      function (e) {
+        if (e.touches && e.touches.length > 1 && e.cancelable) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+  }
+
   /* ======================== 팔레트 번호 자동 갱신 (+1) ======================== */
+  function getActiveBatchRecords() {
+    if (!state.activeBatchId) return [];
+    return getActualRecordsForBatch(state.activeBatchId);
+  }
+
   function restoreAutoPalletPref() {
     try {
       dom.autoPalletToggle.checked = localStorage.getItem(STORAGE_KEY_AUTO_PALLET) === '1';
@@ -2518,7 +2555,7 @@
   }
 
   function applyNextPalletNumber(showFeedback) {
-    const nextNo = computeNextPalletNumber(state.records);
+    const nextNo = computeNextPalletNumber(getActiveBatchRecords());
     dom.palletNumber.value = nextNo;
     if (showFeedback) {
       showToast('팔레트 번호 자동 갱신: ' + nextNo, 'info');
@@ -2785,7 +2822,7 @@
     rebuildLocalMeta();
 
     if (!dom.inboundDate.value) setTodayDate();
-    if (dom.autoPalletToggle.checked && !dom.palletNumber.value.trim()) {
+    if (state.activeBatchId && dom.autoPalletToggle.checked && !dom.palletNumber.value.trim()) {
       applyNextPalletNumber(false);
     }
 
@@ -2849,7 +2886,7 @@
 
     let palletNumber = dom.palletNumber.value.trim();
     if (!palletNumber && dom.autoPalletToggle.checked) {
-      palletNumber = computeNextPalletNumber(state.records);
+      palletNumber = computeNextPalletNumber(getActiveBatchRecords());
       dom.palletNumber.value = palletNumber;
     }
 
@@ -3069,9 +3106,9 @@
     dom.quantity.value = '1';
     clearCustomTypeError();
 
-    // 팔레트 번호는 '자동(+1)' 체크 여부로만 독립 제어
+    // 팔레트 번호는 '자동(+1)' 체크 여부로만 독립 제어 (현재 차수 기준)
     if (dom.autoPalletToggle.checked) {
-      dom.palletNumber.value = computeNextPalletNumber(state.records);
+      dom.palletNumber.value = computeNextPalletNumber(getActiveBatchRecords());
     } else if (isManualReset) {
       dom.palletNumber.value = '';
     } else {
@@ -3479,6 +3516,9 @@
         return !(r.batchId === batchId && r.syncStatus === 'failed');
       });
       rebuildLocalMeta();
+      if (batchId === state.activeBatchId && dom.autoPalletToggle.checked) {
+        applyNextPalletNumber(false);
+      }
       updateQueueIndicators();
       renderAllViews();
       closeDeleteBatchActualsModal();
@@ -3520,6 +3560,9 @@
         rebuildLocalMeta();
         updateQueueIndicators();
         renderAllViews();
+      }
+      if (batchId === state.activeBatchId && dom.autoPalletToggle.checked) {
+        applyNextPalletNumber(false);
       }
 
       const deletedServerRows = res && typeof res.deletedActualRows === 'number' ? res.deletedActualRows : syncedCount;
