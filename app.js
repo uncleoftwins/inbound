@@ -151,7 +151,8 @@
     dom.inboundDate = document.getElementById('inboundDate');
     dom.setTodayBtn = document.getElementById('setTodayBtn');
     dom.vendor = document.getElementById('vendor');
-    dom.keepBatchInfo = document.getElementById('keepBatchInfo');
+    dom.keepPalletType = document.getElementById('keepPalletType');
+    dom.keepQuantity = document.getElementById('keepQuantity');
     dom.submitBtn = document.getElementById('submitBtn');
     dom.productSuggestions = document.getElementById('productSuggestions');
     dom.palletSuggestions = document.getElementById('palletSuggestions');
@@ -495,7 +496,7 @@
     });
 
     dom.resetFormBtn.addEventListener('click', function () {
-      resetInboundForm(false, true);
+      resetInboundForm({ isManualReset: true });
       showToast('입력 내용을 초기화했습니다.', 'info');
     });
 
@@ -801,6 +802,7 @@
     dom.barcodeInput.value = '';
     dom.exceptionProductName.value = '';
     clearExceptionProductError();
+    dom.quantity.value = '1';
     if (isChanged) {
       dom.palletNumber.value = '';
     }
@@ -822,6 +824,7 @@
     dom.barcodeInput.value = '';
     dom.exceptionProductName.value = '';
     dom.palletNumber.value = '';
+    dom.quantity.value = '1';
     updateBarcodeMatchUI();
   }
 
@@ -2979,8 +2982,11 @@
       'success'
     );
 
-    const keepType = dom.keepBatchInfo.checked;
-    resetInboundForm(keepType, false);
+    resetInboundForm({
+      keepPalletType: dom.keepPalletType.checked,
+      keepQuantity: dom.keepQuantity.checked,
+      isManualReset: false,
+    });
     lockProductKeyboard();
     dom.barcodeInput.focus();
 
@@ -3094,19 +3100,26 @@
     }
   }
 
-  function resetInboundForm(keepType, isManualReset) {
+  function resetInboundForm(options) {
+    const opts = options || {};
+    const isManualReset = !!opts.isManualReset;
+    const keepPalletType = isManualReset ? false : !!opts.keepPalletType;
+    const keepQuantity = isManualReset ? false : !!opts.keepQuantity;
+
     const savedPallet = dom.palletNumber.value;
     const savedType = dom.palletType.value;
     const savedTypeCustom = dom.palletTypeCustom.value;
+    const rawQtyStr = String(dom.quantity.value || '').trim();
+    const parsedQty = /^\d+$/.test(rawQtyStr) ? parseInt(rawQtyStr, 10) : NaN;
+    const savedQty = Number.isInteger(parsedQty) && parsedQty >= 1 ? String(parsedQty) : '1';
     const activeBatch = findBatchById(state.activeBatchId);
 
     dom.barcodeInput.value = '';
     dom.exceptionProductName.value = '';
     clearExceptionProductError();
-    dom.quantity.value = '1';
     clearCustomTypeError();
 
-    // 팔레트 번호는 '자동(+1)' 체크 여부로만 독립 제어 (현재 차수 기준)
+    // 1. 팔레트 번호: '자동(+1)' 체크 여부로만 독립 제어 (현재 차수 기준)
     if (dom.autoPalletToggle.checked) {
       dom.palletNumber.value = computeNextPalletNumber(getActiveBatchRecords());
     } else if (isManualReset) {
@@ -3115,13 +3128,17 @@
       dom.palletNumber.value = savedPallet;
     }
 
-    if (keepType) {
+    // 2. 팔레트 타입: '팔레트 타입 유지' 토글로 독립 제어 (수동 초기화 시 기본값 N11)
+    if (keepPalletType) {
       dom.palletType.value = savedType;
       dom.palletTypeCustom.value = savedTypeCustom;
     } else {
       dom.palletType.value = 'N11';
       dom.palletTypeCustom.value = '';
     }
+
+    // 3. 수량: '수량 유지' 토글로 독립 제어 (수동 초기화 시 '1')
+    dom.quantity.value = keepQuantity ? savedQty : '1';
 
     if (activeBatch) {
       dom.vendor.value = activeBatch.vendor;

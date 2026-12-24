@@ -8,8 +8,8 @@
     <meta name="apple-mobile-web-app-title" content="물류 입고" />
     <meta name="theme-color" content="#0f172a" />
     <title>물류 입고 · 재고 관리</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=2.0.3" />
-    <link rel="stylesheet" href="./styles.css?v=2.0.3" />
+    <link rel="manifest" href="./manifest.webmanifest?v=2.0.4" />
+    <link rel="stylesheet" href="./styles.css?v=2.0.4" />
   </head>
   <body>
     <div class="app-shell">
@@ -320,12 +320,20 @@
                 <datalist id="vendorSuggestions"></datalist>
               </div>
 
-              <!-- 5행: 팔레트 타입 유지 토글 + 등록 버튼 -->
-              <label class="toggle-row" for="keepBatchInfo">
-                <input type="checkbox" id="keepBatchInfo" checked />
-                <span class="toggle-ui" aria-hidden="true"></span>
-                <span class="toggle-text">등록 후 <strong>팔레트 타입 유지</strong> (번호는 자동 체크 연동)</span>
-              </label>
+              <!-- 5행: 팔레트 타입 유지 · 수량 유지 독립 토글 (2열 균등 배치) + 등록 버튼 -->
+              <div class="toggle-grid">
+                <label class="toggle-row" for="keepPalletType">
+                  <input type="checkbox" id="keepPalletType" checked />
+                  <span class="toggle-ui" aria-hidden="true"></span>
+                  <span class="toggle-text">팔레트 타입 유지</span>
+                </label>
+
+                <label class="toggle-row" for="keepQuantity">
+                  <input type="checkbox" id="keepQuantity" />
+                  <span class="toggle-ui" aria-hidden="true"></span>
+                  <span class="toggle-text">수량 유지</span>
+                </label>
+              </div>
 
               <button type="submit" class="primary-btn" id="submitBtn">
                 <span class="btn-label">입고 등록</span>
@@ -937,7 +945,7 @@
     <!-- 엑셀 파싱/생성 (SheetJS) & 바코드 스캔 (html5-qrcode) -->
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-    <script src="./config.js?v=2.0.3"></script>
-    <script src="./app.js?v=2.0.3"></script>
+    <script src="./config.js?v=2.0.4"></script>
+    <script src="./app.js?v=2.0.4"></script>
   </body>
 </html>
