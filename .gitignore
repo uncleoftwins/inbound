@@ -1,0 +1,7 @@
+# SSH / private keys & local secrets
+y
+y.pub
+*.pem
+*.key
+*.local
+.DS_Store
