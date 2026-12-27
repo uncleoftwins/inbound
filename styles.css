@@ -2520,3 +2520,191 @@ body {
     grid-template-columns: 420px minmax(0, 1fr);
   }
 }
+
+/* ==================== v2.1 로그인 · 역할 · 불일치 확정 · 감사 표시 ==================== */
+.user-role-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+}
+
+.user-role-badge.is-admin {
+  background: rgba(59, 130, 246, 0.35);
+  border-color: rgba(147, 197, 253, 0.55);
+  color: #eff6ff;
+}
+
+.user-role-badge.is-worker {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: rgba(110, 231, 183, 0.5);
+  color: #ecfdf5;
+}
+
+.logout-btn {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.logout-btn:hover {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: rgba(252, 165, 165, 0.6);
+}
+
+.login-modal-backdrop {
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.settings-modal-backdrop {
+  z-index: 1300;
+}
+
+.login-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-sub);
+  line-height: 1.5;
+}
+
+.login-foot-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.badge-warn-done {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.badge-pending-confirm {
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fdba74;
+}
+
+.badge-confirmed {
+  background: #ecfeff;
+  color: #0e7490;
+  border: 1px solid #67e8f9;
+}
+
+.progress-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.progress-item-row .progress-item-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.progress-item-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.discrepancy-confirm-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  align-self: center;
+}
+
+.discrepancy-confirm-btn.is-confirmed {
+  border-color: #06b6d4;
+  background: #ecfeff;
+  color: #0e7490;
+}
+
+.discrepancy-confirm-btn:hover {
+  filter: brightness(0.96);
+}
+
+.discrepancy-meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #0e7490;
+  font-weight: 600;
+}
+
+.discrepancy-orig-note {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.plan-exception-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.plan-exception-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #b45309;
+  margin: 0 0 6px;
+}
+
+.edit-type-hint {
+  margin-top: -6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.edit-type-hint.is-normal {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.edit-type-hint.is-exception {
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fed7aa;
+}
+
+.audit-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pc-cell-audit {
+  font-size: 10px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+

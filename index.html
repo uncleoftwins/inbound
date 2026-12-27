@@ -8,8 +8,8 @@
     <meta name="apple-mobile-web-app-title" content="물류 입고" />
     <meta name="theme-color" content="#0f172a" />
     <title>물류 입고 · 재고 관리</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=2.0.4" />
-    <link rel="stylesheet" href="./styles.css?v=2.0.4" />
+    <link rel="manifest" href="./manifest.webmanifest?v=2.1.0" />
+    <link rel="stylesheet" href="./styles.css?v=2.1.0" />
   </head>
   <body>
     <div class="app-shell">
@@ -33,6 +33,7 @@
           </nav>
 
           <div class="header-actions">
+            <span id="userRoleBadge" class="user-role-badge" hidden></span>
             <span id="pendingBadge" class="pending-badge" hidden>저장 0</span>
             <button type="button" class="icon-btn" id="openSettingsBtn" title="API 주소 설정" aria-label="API 주소 설정">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -46,6 +47,7 @@
                 <polyline points="21 3 21 9 15 9" />
               </svg>
             </button>
+            <button type="button" class="logout-btn" id="logoutBtn" hidden title="로그아웃" aria-label="로그아웃">로그아웃</button>
           </div>
         </div>
       </header>
@@ -675,6 +677,7 @@
           <div class="progress-summary-strip" id="progressModalSummary"></div>
           <div class="progress-filter-pills" role="tablist" aria-label="품목 상태 필터">
             <button type="button" class="mini-tab-btn is-active" data-progress-filter="all">전체</button>
+            <button type="button" class="mini-tab-btn" data-progress-filter="discrepancy">불일치</button>
             <button type="button" class="mini-tab-btn" data-progress-filter="remaining">미입고</button>
             <button type="button" class="mini-tab-btn" data-progress-filter="done">완료</button>
             <button type="button" class="mini-tab-btn" data-progress-filter="exception">예외</button>
@@ -768,6 +771,7 @@
               <input type="text" id="editProductName" class="text-input" list="productSuggestions" required />
             </div>
           </div>
+          <div id="editBarcodeTypeHint" class="edit-type-hint" hidden></div>
 
           <div class="form-row-pallet">
             <div class="field-group">
@@ -914,8 +918,86 @@
       </div>
     </div>
 
+    <!-- 불일치(과입고·예외·미입고) 확정 모달 [관리자 전용] -->
+    <div id="discrepancyConfirmModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="discrepancyConfirmModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h3 id="discrepancyConfirmModalTitle">불일치 수량 확정</h3>
+          <button type="button" class="close-modal-btn" id="closeDiscrepancyConfirmBtn" aria-label="닫기">×</button>
+        </div>
+        <form id="discrepancyConfirmForm" class="edit-body" novalidate>
+          <div class="export-summary-card">
+            <div class="export-summary-title" id="discrepancySummaryTitle">-</div>
+            <div class="export-summary-meta" id="discrepancySummaryMeta">-</div>
+            <div class="discrepancy-orig-note">※ 원래 예정·실입고 수량은 변경되지 않으며, 확정 이력이 별도로 기록됩니다.</div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="discrepancyConfirmedQty">확정 수량 <span class="req">*</span></label>
+            <input
+              type="number"
+              id="discrepancyConfirmedQty"
+              class="text-input"
+              inputmode="numeric"
+              min="0"
+              step="1"
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="discrepancyNote">비고 (유선 확인 내용 등)</label>
+            <textarea
+              id="discrepancyNote"
+              class="text-input export-memo-input"
+              rows="3"
+              placeholder="예: 업체 담당자 유선 확인 완료, 추가 입고 인정"
+            ></textarea>
+          </div>
+
+          <div class="settings-actions">
+            <button type="button" class="secondary-btn" id="cancelDiscrepancyConfirmBtn">취소</button>
+            <button type="submit" class="primary-btn" id="saveDiscrepancyConfirmBtn">확정 저장</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 접속 토큰 로그인 모달 -->
+    <div id="loginModal" class="modal-backdrop login-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h3 id="loginModalTitle">물류 입고 앱 로그인</h3>
+        </div>
+        <form id="loginForm" class="edit-body" novalidate>
+          <p class="login-desc">관리자 또는 팀원 접속 토큰을 입력하면 서버가 역할을 확인해 접속합니다.</p>
+          <div class="field-group">
+            <label class="field-label" for="loginTokenInput">접속 토큰 <span class="req">*</span></label>
+            <div class="input-with-action">
+              <input
+                type="password"
+                id="loginTokenInput"
+                class="text-input"
+                placeholder="발급받은 접속 토큰 입력"
+                autocomplete="off"
+                required
+              />
+              <button type="button" class="kb-toggle-btn" id="toggleLoginTokenBtn" title="토큰 표시/숨김" aria-label="토큰 표시 전환">
+                보기
+              </button>
+            </div>
+          </div>
+          <p id="loginErrorText" class="field-error" hidden></p>
+          <button type="submit" class="primary-btn" id="loginSubmitBtn">로그인</button>
+          <div class="login-foot-actions">
+            <button type="button" class="text-btn" id="loginOpenSettingsBtn">API 주소 설정</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- GAS API 주소 설정 모달 -->
-    <div id="settingsModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div id="settingsModal" class="modal-backdrop settings-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
       <div class="modal-sheet">
         <div class="modal-head">
           <h3 id="settingsModalTitle">Google Apps Script API 설정</h3>
@@ -945,7 +1027,7 @@
     <!-- 엑셀 파싱/생성 (SheetJS) & 바코드 스캔 (html5-qrcode) -->
     <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-    <script src="./config.js?v=2.0.4"></script>
-    <script src="./app.js?v=2.0.4"></script>
+    <script src="./config.js?v=2.1.0"></script>
+    <script src="./app.js?v=2.1.0"></script>
   </body>
 </html>

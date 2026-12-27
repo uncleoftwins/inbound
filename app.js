@@ -2,6 +2,8 @@
   'use strict';
 
   const STORAGE_KEY_API = 'wms_gas_api_url';
+  const STORAGE_KEY_AUTH_TOKEN = 'wms_auth_token_v1';
+  const STORAGE_KEY_SYNC_QUEUE = 'wms_sync_queue_v1';
   const STORAGE_KEY_AUTO_PALLET = 'wms_auto_pallet_v1';
   const STORAGE_KEY_ACTIVE_BATCH = 'wms_active_batch_id_v2';
   const STORAGE_KEY_EXPORT_EMAIL = 'wms_last_export_email_v1';
@@ -13,10 +15,14 @@
 
   const state = {
     apiUrl: '',
+    authToken: '',
+    user: null,
+    isLoggingIn: false,
     today: getLocalKstToday(),
     records: [],
     planItems: [],
     batches: [],
+    discrepancies: [],
     meta: {
       vendors: [],
       pallets: [],
@@ -40,6 +46,8 @@
     isSavingEdit: false,
     editingPlanKey: null,
     isSavingPlanEdit: false,
+    confirmingDiscrepancy: null,
+    isSavingDiscrepancy: false,
     pendingDeleteBatchId: null,
     pendingDeleteActualsBatchId: null,
     isDeletingBatchActuals: false,
@@ -76,29 +84,42 @@
     bindEvents();
     bindZoomPrevention();
     state.apiUrl = resolveInitialApiUrl();
+    state.authToken = loadSavedAuthToken();
+    restoreSyncQueue();
     restoreAutoPalletPref();
     state.activeBatchId = loadSavedActiveBatchId();
     setTodayDate();
     syncPalletTypeUI(false);
     syncEditPalletTypeUI(false);
+    applyRoleUI();
     updateExportButtonsForDevice();
     updateApiBanner();
     updateQueueIndicators();
 
-    if (state.apiUrl) {
-      loadAppData(false);
-    } else {
+    if (!state.apiUrl) {
       dom.syncStatusText.textContent = 'API 주소를 설정해 주세요';
       renderAllViews();
+      return;
     }
+
+    if (!state.authToken) {
+      dom.syncStatusText.textContent = '로그인이 필요합니다';
+      renderAllViews();
+      openLoginModal('');
+      return;
+    }
+
+    loadAppData(false);
   }
 
   function cacheDom() {
     dom.appMain = document.getElementById('appMain');
     dom.syncStatusText = document.getElementById('syncStatusText');
+    dom.userRoleBadge = document.getElementById('userRoleBadge');
     dom.pendingBadge = document.getElementById('pendingBadge');
     dom.openSettingsBtn = document.getElementById('openSettingsBtn');
     dom.refreshBtn = document.getElementById('refreshBtn');
+    dom.logoutBtn = document.getElementById('logoutBtn');
     dom.apiSetupBanner = document.getElementById('apiSetupBanner');
     dom.bannerOpenSettingsBtn = document.getElementById('bannerOpenSettingsBtn');
 
@@ -250,6 +271,7 @@
     dom.cancelEditBtn = document.getElementById('cancelEditBtn');
     dom.editForm = document.getElementById('editForm');
     dom.editBarcode = document.getElementById('editBarcode');
+    dom.editBarcodeTypeHint = document.getElementById('editBarcodeTypeHint');
     dom.editProductName = document.getElementById('editProductName');
     dom.editPalletNumber = document.getElementById('editPalletNumber');
     dom.editPalletType = document.getElementById('editPalletType');
@@ -283,6 +305,26 @@
     dom.exportEmailMemo = document.getElementById('exportEmailMemo');
     dom.exportEmailDownloadBtn = document.getElementById('exportEmailDownloadBtn');
     dom.sendExportEmailBtn = document.getElementById('sendExportEmailBtn');
+
+    // Discrepancy Confirm Modal
+    dom.discrepancyConfirmModal = document.getElementById('discrepancyConfirmModal');
+    dom.closeDiscrepancyConfirmBtn = document.getElementById('closeDiscrepancyConfirmBtn');
+    dom.cancelDiscrepancyConfirmBtn = document.getElementById('cancelDiscrepancyConfirmBtn');
+    dom.discrepancyConfirmForm = document.getElementById('discrepancyConfirmForm');
+    dom.discrepancySummaryTitle = document.getElementById('discrepancySummaryTitle');
+    dom.discrepancySummaryMeta = document.getElementById('discrepancySummaryMeta');
+    dom.discrepancyConfirmedQty = document.getElementById('discrepancyConfirmedQty');
+    dom.discrepancyNote = document.getElementById('discrepancyNote');
+    dom.saveDiscrepancyConfirmBtn = document.getElementById('saveDiscrepancyConfirmBtn');
+
+    // Login Modal
+    dom.loginModal = document.getElementById('loginModal');
+    dom.loginForm = document.getElementById('loginForm');
+    dom.loginTokenInput = document.getElementById('loginTokenInput');
+    dom.toggleLoginTokenBtn = document.getElementById('toggleLoginTokenBtn');
+    dom.loginErrorText = document.getElementById('loginErrorText');
+    dom.loginSubmitBtn = document.getElementById('loginSubmitBtn');
+    dom.loginOpenSettingsBtn = document.getElementById('loginOpenSettingsBtn');
 
     // Settings Modal
     dom.settingsModal = document.getElementById('settingsModal');
@@ -329,8 +371,32 @@
         openSettingsModal();
         return;
       }
+      if (!state.authToken) {
+        openLoginModal('');
+        return;
+      }
       loadAppData(true);
     });
+
+    // 로그인 / 로그아웃
+    dom.logoutBtn.addEventListener('click', handleLogout);
+    dom.loginForm.addEventListener('submit', handleLoginSubmit);
+    dom.toggleLoginTokenBtn.addEventListener('click', function () {
+      const showing = dom.loginTokenInput.type === 'text';
+      dom.loginTokenInput.type = showing ? 'password' : 'text';
+      dom.toggleLoginTokenBtn.textContent = showing ? '보기' : '숨김';
+    });
+    if (dom.loginOpenSettingsBtn) {
+      dom.loginOpenSettingsBtn.addEventListener('click', openSettingsModal);
+    }
+
+    // 불일치 확정 모달
+    dom.closeDiscrepancyConfirmBtn.addEventListener('click', closeDiscrepancyConfirmModal);
+    dom.cancelDiscrepancyConfirmBtn.addEventListener('click', closeDiscrepancyConfirmModal);
+    dom.discrepancyConfirmModal.addEventListener('click', function (e) {
+      if (e.target === dom.discrepancyConfirmModal) closeDiscrepancyConfirmModal();
+    });
+    dom.discrepancyConfirmForm.addEventListener('submit', handleDiscrepancyConfirmSubmit);
 
     // API 설정 모달
     dom.openSettingsBtn.addEventListener('click', openSettingsModal);
@@ -389,6 +455,19 @@
     });
 
     dom.planProgressItemList.addEventListener('click', function (e) {
+      const confirmBtn = e.target.closest('[data-confirm-discrepancy]');
+      if (confirmBtn) {
+        e.stopPropagation();
+        openDiscrepancyConfirmModal({
+          batchId: confirmBtn.dataset.batchId || state.activeBatchId,
+          discrepancyKey: confirmBtn.dataset.discrepancyKey || '',
+          discrepancyType: confirmBtn.dataset.discrepancyType || '',
+          barcode: confirmBtn.dataset.barcode || '',
+          productName: confirmBtn.dataset.productName || '',
+          recordId: confirmBtn.dataset.recordId || '',
+        });
+        return;
+      }
       const btn = e.target.closest('[data-pick-barcode]');
       if (!btn) return;
       dom.barcodeInput.value = btn.dataset.pickBarcode;
@@ -473,7 +552,11 @@
       if (dom.palletTypeCustom.value.trim()) clearCustomTypeError();
     });
 
-    // 수정 모달 팔레트 타입 select ('기타')
+    // 수정 모달 팔레트 타입 select ('기타') 및 바코드 구분 재판별 안내
+    dom.editBarcode.addEventListener('input', function () {
+      const rec = findRecordByUid(state.editingUid);
+      updateEditBarcodeTypeHint(rec);
+    });
     dom.editPalletType.addEventListener('change', function () {
       syncEditPalletTypeUI(true);
     });
@@ -690,7 +773,268 @@
     });
   }
 
-  /* ======================== 작업 차수(Batch) 상태 & 진척 계산 ======================== */
+  /* ======================== 인증 · 역할 관리 & 미전송 큐 영속화 ======================== */
+  function isAdmin() {
+    return Boolean(state.user && state.user.role === 'admin');
+  }
+
+  function loadSavedAuthToken() {
+    try {
+      return (localStorage.getItem(STORAGE_KEY_AUTH_TOKEN) || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveAuthToken(token) {
+    try {
+      if (token) localStorage.setItem(STORAGE_KEY_AUTH_TOKEN, token);
+      else localStorage.removeItem(STORAGE_KEY_AUTH_TOKEN);
+    } catch (e) {}
+  }
+
+  function applyRoleUI() {
+    const loggedIn = Boolean(state.user && state.authToken);
+    const admin = isAdmin();
+
+    if (dom.userRoleBadge) {
+      if (loggedIn) {
+        dom.userRoleBadge.hidden = false;
+        dom.userRoleBadge.className = 'user-role-badge ' + (admin ? 'is-admin' : 'is-worker');
+        dom.userRoleBadge.textContent = (admin ? '관리자' : '팀원') + ' · ' + state.user.name;
+      } else {
+        dom.userRoleBadge.hidden = true;
+        dom.userRoleBadge.textContent = '';
+      }
+    }
+
+    if (dom.logoutBtn) {
+      dom.logoutBtn.hidden = !loggedIn;
+    }
+
+    // 관리자 전용 UI 노출 제어 (실제 권한은 서버가 모든 요청에서 강제)
+    dom.pcNavButtons.forEach(function (btn) {
+      if (btn.dataset.pcTab === 'plan') {
+        btn.hidden = !admin;
+      }
+    });
+    if (dom.goToPlanFromGateBtn) {
+      dom.goToPlanFromGateBtn.hidden = !admin;
+    }
+    if (dom.clearRecentBatchBtn) {
+      dom.clearRecentBatchBtn.hidden = !admin;
+    }
+
+    if (!admin && state.activeTab === 'plan') {
+      switchTab('inbound');
+    }
+
+    updateExportButtonsForDevice();
+  }
+
+  function openLoginModal(errorMsg) {
+    if (!dom.loginModal) return;
+    dom.loginTokenInput.value = '';
+    dom.loginTokenInput.type = 'password';
+    if (dom.toggleLoginTokenBtn) dom.toggleLoginTokenBtn.textContent = '보기';
+    if (errorMsg) {
+      dom.loginErrorText.textContent = errorMsg;
+      dom.loginErrorText.hidden = false;
+    } else {
+      dom.loginErrorText.textContent = '';
+      dom.loginErrorText.hidden = true;
+    }
+    if (dom.loginOpenSettingsBtn) {
+      dom.loginOpenSettingsBtn.hidden = state.apiUrl === 'gas-internal';
+    }
+    dom.loginSubmitBtn.disabled = false;
+    dom.loginSubmitBtn.textContent = '로그인';
+    dom.loginModal.hidden = false;
+    setTimeout(function () {
+      dom.loginTokenInput.focus();
+    }, 50);
+  }
+
+  function closeLoginModal() {
+    if (!dom.loginModal) return;
+    dom.loginModal.hidden = true;
+  }
+
+  async function handleLoginSubmit(e) {
+    e.preventDefault();
+    if (state.isLoggingIn) return;
+
+    if (!state.apiUrl) {
+      openSettingsModal();
+      return;
+    }
+
+    const token = dom.loginTokenInput.value.trim();
+    if (!token) {
+      dom.loginErrorText.textContent = '접속 토큰을 입력해 주세요.';
+      dom.loginErrorText.hidden = false;
+      dom.loginTokenInput.focus();
+      return;
+    }
+
+    state.isLoggingIn = true;
+    dom.loginSubmitBtn.disabled = true;
+    dom.loginSubmitBtn.textContent = '인증 중...';
+    dom.loginErrorText.hidden = true;
+
+    try {
+      const res = await fetchJsonPost(state.apiUrl, { action: 'login', token: token });
+      state.authToken = token;
+      state.user = res && res.user ? res.user : null;
+      saveAuthToken(token);
+      applyRoleUI();
+      closeLoginModal();
+      showToast(
+        (state.user && state.user.name ? state.user.name : '사용자') +
+          ' (' +
+          (isAdmin() ? '관리자' : '팀원') +
+          ') 로그인 완료',
+        'success'
+      );
+      await loadAppData(false);
+    } catch (err) {
+      dom.loginErrorText.textContent = extractErrorMessage(err);
+      dom.loginErrorText.hidden = false;
+      dom.loginTokenInput.focus();
+    } finally {
+      state.isLoggingIn = false;
+      dom.loginSubmitBtn.disabled = false;
+      dom.loginSubmitBtn.textContent = '로그인';
+    }
+  }
+
+  function handleLogout() {
+    if (hasUnsyncedItems()) {
+      const ok = window.confirm(
+        '시트에 아직 전송되지 않은 입고 항목이 있습니다.\n미전송 항목은 이 기기에 안전하게 보관됩니다. 로그아웃할까요?'
+      );
+      if (!ok) return;
+    }
+    clearAuthSession('');
+    showToast('로그아웃되었습니다.', 'info');
+  }
+
+  function clearAuthSession(reasonMessage) {
+    state.authToken = '';
+    state.user = null;
+    saveAuthToken('');
+    state.planItems = [];
+    state.batches = [];
+    state.discrepancies = [];
+    // 미전송 로컬 항목만 남기고 서버에서 받아온 민감 기록은 화면에서 제거
+    state.records = state.records.filter(function (r) {
+      return r.syncStatus === 'pending' || r.syncStatus === 'failed';
+    });
+    rebuildLocalMeta();
+    applyRoleUI();
+    updateQueueIndicators();
+    renderAllViews();
+    dom.syncStatusText.textContent = '로그인이 필요합니다';
+    openLoginModal(reasonMessage || '');
+  }
+
+  function isAuthRejectedError(err) {
+    if (!err) return false;
+    if (err.code === 'UNAUTHORIZED' || err.code === 'AUTH_NOT_CONFIGURED') return true;
+    const msg = String(err.message || err);
+    return msg.indexOf('[UNAUTHORIZED]') !== -1 || msg.indexOf('[AUTH_NOT_CONFIGURED]') !== -1;
+  }
+
+  function handleApiError(err, prefix) {
+    if (isAuthRejectedError(err)) {
+      const cleanMsg = extractErrorMessage(err);
+      clearAuthSession(cleanMsg);
+      showToast(cleanMsg, 'error');
+      return;
+    }
+    showToast((prefix ? prefix + ': ' : '') + extractErrorMessage(err), 'error');
+  }
+
+  function persistSyncQueue() {
+    try {
+      const snapshot = {
+        pending: syncQueue.pending,
+        inFlight: syncQueue.inFlight,
+        failed: syncQueue.failed,
+        seq: syncQueue.seq,
+      };
+      if (snapshot.pending.length === 0 && snapshot.inFlight.length === 0 && snapshot.failed.length === 0) {
+        localStorage.removeItem(STORAGE_KEY_SYNC_QUEUE);
+      } else {
+        localStorage.setItem(STORAGE_KEY_SYNC_QUEUE, JSON.stringify(snapshot));
+      }
+    } catch (e) {}
+  }
+
+  function restoreSyncQueue() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_SYNC_QUEUE);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+
+      const restoredPending = []
+        .concat(Array.isArray(parsed.inFlight) ? parsed.inFlight : [])
+        .concat(Array.isArray(parsed.pending) ? parsed.pending : []);
+      const restoredFailed = Array.isArray(parsed.failed) ? parsed.failed : [];
+
+      syncQueue.pending = restoredPending;
+      syncQueue.inFlight = [];
+      syncQueue.failed = restoredFailed;
+      if (Number.isFinite(Number(parsed.seq)) && Number(parsed.seq) > syncQueue.seq) {
+        syncQueue.seq = Number(parsed.seq);
+      }
+
+      const existingIds = new Set(
+        state.records.map(function (r) {
+          return r.clientId || '';
+        })
+      );
+
+      restoredFailed.forEach(function (item) {
+        if (!item || !item.clientId || existingIds.has(item.clientId)) return;
+        existingIds.add(item.clientId);
+        state.records.unshift(assignUid(Object.assign({ syncStatus: 'failed' }, item)));
+      });
+      restoredPending.forEach(function (item) {
+        if (!item || !item.clientId || existingIds.has(item.clientId)) return;
+        existingIds.add(item.clientId);
+        state.records.unshift(assignUid(Object.assign({ syncStatus: 'pending' }, item)));
+      });
+
+      persistSyncQueue();
+    } catch (e) {}
+  }
+
+  /* ======================== 작업 차수(Batch) 상태 · 진척 · 불일치 계산 ======================== */
+  function buildPlanDiscrepancyKey(batchId, barcode) {
+    return String(batchId || '') + '::PLAN::' + String(barcode || '').trim();
+  }
+
+  function buildExceptionDiscrepancyKey(batchId, record) {
+    if (record && record.recordId) {
+      return String(batchId || '') + '::EX::' + String(record.recordId).trim();
+    }
+    return (
+      String(batchId || '') +
+      '::EXBC::' +
+      String((record && (record.barcode || record._uid)) || '').trim()
+    );
+  }
+
+  function getDiscrepancyMap() {
+    const map = new Map();
+    (state.discrepancies || []).forEach(function (d) {
+      if (d && d.discrepancyKey) map.set(d.discrepancyKey, d);
+    });
+    return map;
+  }
+
   function loadSavedActiveBatchId() {
     try {
       return (localStorage.getItem(STORAGE_KEY_ACTIVE_BATCH) || '').trim();
@@ -727,44 +1071,108 @@
   function computeBatchStats(batch) {
     const planItems = getPlanItemsForBatch(batch.batchId);
     const actuals = getActualRecordsForBatch(batch.batchId);
+    const discrepancyMap = getDiscrepancyMap();
 
     const actualByBarcode = new Map();
     const exceptionRecords = [];
-    let totalActualQty = 0;
+    let normalActualQty = 0;
+    let exceptionTotalQty = 0;
 
     actuals.forEach(function (r) {
       const qty = Number(r.quantity) || 0;
-      totalActualQty += qty;
       const bc = String(r.barcode || '').trim();
-      if (bc) {
-        actualByBarcode.set(bc, (actualByBarcode.get(bc) || 0) + qty);
-      }
       if (r.inboundType === '예외') {
         exceptionRecords.push(r);
+        exceptionTotalQty += qty;
+      } else {
+        normalActualQty += qty;
+        if (bc) {
+          actualByBarcode.set(bc, (actualByBarcode.get(bc) || 0) + qty);
+        }
       }
     });
 
     let totalPlannedQty = 0;
     let completedItemCount = 0;
+    let resolvedItemCount = 0;
+    let overPendingCount = 0;
+    let underPendingCount = 0;
+    let confirmedDiscrepancyCount = 0;
+
     const itemStats = planItems.map(function (p) {
       const received = actualByBarcode.get(p.barcode) || 0;
       const remaining = p.plannedQty - received;
+      const overQty = received > p.plannedQty ? received - p.plannedQty : 0;
       totalPlannedQty += p.plannedQty;
-      if (received >= p.plannedQty && p.plannedQty > 0) completedItemCount += 1;
+
+      const isDone = received >= p.plannedQty && p.plannedQty > 0;
+      if (isDone) completedItemCount += 1;
+
+      let discrepancyType = '';
+      if (overQty > 0) discrepancyType = '과입고';
+      else if (received < p.plannedQty) discrepancyType = '미입고';
+
+      const discrepancyKey = buildPlanDiscrepancyKey(batch.batchId, p.barcode);
+      const confirmation = discrepancyType ? discrepancyMap.get(discrepancyKey) || null : null;
+      const isConfirmed = Boolean(confirmation && confirmation.status === '확정');
+      const discrepancyStatus = discrepancyType ? (isConfirmed ? '확정' : '확인 대기') : '';
+
+      if (discrepancyType === '과입고') {
+        if (isConfirmed) confirmedDiscrepancyCount += 1;
+        else overPendingCount += 1;
+      } else if (discrepancyType === '미입고') {
+        if (isConfirmed) confirmedDiscrepancyCount += 1;
+        else underPendingCount += 1;
+      }
+
+      if (isDone || (discrepancyType === '미입고' && isConfirmed)) {
+        resolvedItemCount += 1;
+      }
+
       return {
         plan: p,
         receivedQty: received,
         remainingQty: remaining,
-        overQty: received > p.plannedQty ? received - p.plannedQty : 0,
-        isDone: received >= p.plannedQty && p.plannedQty > 0,
+        overQty: overQty,
+        isDone: isDone,
+        discrepancyType: discrepancyType,
+        discrepancyKey: discrepancyKey,
+        confirmation: confirmation,
+        isConfirmed: isConfirmed,
+        discrepancyStatus: discrepancyStatus,
       };
     });
 
-    const pct = totalPlannedQty > 0 ? Math.round((totalActualQty / totalPlannedQty) * 100) : 0;
+    let exceptionPendingCount = 0;
+    const exceptionItems = exceptionRecords.map(function (r) {
+      const discrepancyKey = buildExceptionDiscrepancyKey(batch.batchId, r);
+      const confirmation = discrepancyMap.get(discrepancyKey) || null;
+      const isConfirmed = Boolean(confirmation && confirmation.status === '확정');
+      if (isConfirmed) confirmedDiscrepancyCount += 1;
+      else exceptionPendingCount += 1;
+
+      return {
+        record: r,
+        discrepancyType: '예외',
+        discrepancyKey: discrepancyKey,
+        confirmation: confirmation,
+        isConfirmed: isConfirmed,
+        discrepancyStatus: isConfirmed ? '확정' : '확인 대기',
+      };
+    });
+
+    // 차수 진행률은 정상 예정 품목 입고량만 반영 (예외 입고 수량 제외 -> 왜곡 제거)
+    const pct = totalPlannedQty > 0 ? Math.round((normalActualQty / totalPlannedQty) * 100) : 0;
+    const pendingOverAndExCount = overPendingCount + exceptionPendingCount;
+    const pendingDiscrepancyCount = overPendingCount + exceptionPendingCount + underPendingCount;
+    const allPlanHandled = planItems.length > 0 && resolvedItemCount === planItems.length;
+
     let status = '대기';
-    if (planItems.length > 0 && completedItemCount === planItems.length) {
+    if (allPlanHandled && pendingOverAndExCount === 0) {
       status = '완료';
-    } else if (totalActualQty > 0) {
+    } else if (allPlanHandled && pendingOverAndExCount > 0) {
+      status = '완료(불일치 대기)';
+    } else if (normalActualQty > 0 || exceptionTotalQty > 0 || confirmedDiscrepancyCount > 0) {
       status = '작업중';
     }
 
@@ -772,13 +1180,25 @@
       batch: batch,
       itemCount: planItems.length,
       completedItemCount: completedItemCount,
+      resolvedItemCount: resolvedItemCount,
       totalPlannedQty: totalPlannedQty,
-      totalActualQty: totalActualQty,
+      normalActualQty: normalActualQty,
+      exceptionTotalQty: exceptionTotalQty,
+      totalActualQty: normalActualQty,
+      grandTotalActualQty: normalActualQty + exceptionTotalQty,
       actualRecordCount: actuals.length,
       exceptionCount: exceptionRecords.length,
       exceptionRecords: exceptionRecords,
+      exceptionItems: exceptionItems,
+      overPendingCount: overPendingCount,
+      underPendingCount: underPendingCount,
+      exceptionPendingCount: exceptionPendingCount,
+      pendingOverAndExCount: pendingOverAndExCount,
+      pendingDiscrepancyCount: pendingDiscrepancyCount,
+      confirmedDiscrepancyCount: confirmedDiscrepancyCount,
       pct: pct,
-      isOver: totalActualQty > totalPlannedQty && totalPlannedQty > 0,
+      isOver: normalActualQty > totalPlannedQty && totalPlannedQty > 0,
+      isCompletedWithPending: status === '완료(불일치 대기)',
       status: status,
       itemStats: itemStats,
     };
@@ -846,16 +1266,19 @@
     dom.activeBatchTitle.textContent = formatBatchLabel(activeBatch);
     dom.activeBatchProgress.textContent =
       '입고 ' +
-      formatNumber(stats.totalActualQty) +
+      formatNumber(stats.normalActualQty) +
       ' / 예정 ' +
       formatNumber(stats.totalPlannedQty) +
       '개 (' +
       stats.pct +
       '%) · 품목 ' +
-      stats.completedItemCount +
+      stats.resolvedItemCount +
       '/' +
       stats.itemCount +
-      (stats.exceptionCount > 0 ? ' · 예외 ' + stats.exceptionCount + '건' : '');
+      (stats.exceptionCount > 0
+        ? ' · 예외 ' + stats.exceptionCount + '건(' + formatNumber(stats.exceptionTotalQty) + '개)'
+        : '') +
+      (stats.pendingOverAndExCount > 0 ? ' · 불일치 대기 ' + stats.pendingOverAndExCount + '건' : '');
 
     dom.vendor.value = activeBatch.vendor;
     if (!dom.inboundDate.value) {
@@ -899,9 +1322,15 @@
     dom.batchGateList.innerHTML = list
       .map(function (s) {
         const statusClass =
-          s.status === '완료' ? 'badge-done' : s.status === '작업중' ? 'badge-working' : 'badge-vendor';
+          s.status === '완료'
+            ? 'badge-done'
+            : s.status === '완료(불일치 대기)'
+              ? 'badge-warn-done'
+              : s.status === '작업중'
+                ? 'badge-working'
+                : 'badge-vendor';
         const barWidth = Math.min(100, Math.max(0, s.pct));
-        const fillClass = s.isOver ? ' is-over' : s.status === '완료' ? ' is-done' : '';
+        const fillClass = s.isOver || s.isCompletedWithPending ? ' is-over' : s.status === '완료' ? ' is-done' : '';
 
         return (
           '<button type="button" class="gate-batch-btn" data-select-batch="' + escapeHtml(s.batch.batchId) + '">' +
@@ -910,8 +1339,15 @@
           '<span class="badge ' + statusClass + '">' + escapeHtml(s.status) + '</span>' +
           '</div>' +
           '<div class="gate-batch-meta">' +
-          '<span>품목 ' + s.completedItemCount + '/' + s.itemCount + '종' + (s.exceptionCount > 0 ? ' · 예외 ' + s.exceptionCount : '') + '</span>' +
-          '<strong>' + formatNumber(s.totalActualQty) + ' / ' + formatNumber(s.totalPlannedQty) + '개 (' + s.pct + '%)</strong>' +
+          '<span>품목 ' +
+          s.resolvedItemCount +
+          '/' +
+          s.itemCount +
+          '종' +
+          (s.exceptionCount > 0 ? ' · 예외 ' + s.exceptionCount + '건(' + formatNumber(s.exceptionTotalQty) + '개)' : '') +
+          (s.pendingOverAndExCount > 0 ? ' · 불일치 대기 ' + s.pendingOverAndExCount : '') +
+          '</span>' +
+          '<strong>' + formatNumber(s.normalActualQty) + ' / ' + formatNumber(s.totalPlannedQty) + '개 (' + s.pct + '%)</strong>' +
           '</div>' +
           '<div class="progress-track"><div class="progress-fill' + fillClass + '" style="width:' + barWidth + '%"></div></div>' +
           '</button>'
@@ -933,7 +1369,7 @@
   function getReceivedQtyForBarcode(batchId, barcode) {
     const bc = String(barcode || '').trim();
     return state.records.reduce(function (sum, r) {
-      if (r.batchId === batchId && String(r.barcode || '').trim() === bc) {
+      if (r.batchId === batchId && r.inboundType !== '예외' && String(r.barcode || '').trim() === bc) {
         return sum + (Number(r.quantity) || 0);
       }
       return sum;
@@ -1016,48 +1452,180 @@
     dom.planProgressModal.hidden = true;
   }
 
+  function renderDiscrepancyConfirmActionHtml(cfg) {
+    const statusBadge = cfg.isConfirmed
+      ? '<span class="badge badge-confirmed">확정 ' + formatNumber(cfg.confirmation.confirmedQty) + '개</span>'
+      : '<span class="badge badge-pending-confirm">확인 대기</span>';
+
+    if (!isAdmin()) {
+      return statusBadge;
+    }
+
+    const btnLabel = cfg.isConfirmed ? '재확정' : '확정';
+    const btnClass = 'discrepancy-confirm-btn' + (cfg.isConfirmed ? ' is-confirmed' : '');
+    return (
+      statusBadge +
+      '<button type="button" class="' +
+      btnClass +
+      '" data-confirm-discrepancy="1" data-batch-id="' +
+      escapeHtml(cfg.batchId) +
+      '" data-discrepancy-key="' +
+      escapeHtml(cfg.discrepancyKey) +
+      '" data-discrepancy-type="' +
+      escapeHtml(cfg.discrepancyType) +
+      '" data-barcode="' +
+      escapeHtml(cfg.barcode || '') +
+      '" data-product-name="' +
+      escapeHtml(cfg.productName || '') +
+      '" data-record-id="' +
+      escapeHtml(cfg.recordId || '') +
+      '">' +
+      btnLabel +
+      '</button>'
+    );
+  }
+
+  function formatDiscrepancyMetaHtml(confirmation) {
+    if (!confirmation || confirmation.status !== '확정') return '';
+    return (
+      '<span class="discrepancy-meta">확정 ' +
+      formatNumber(confirmation.confirmedQty) +
+      '개 · ' +
+      escapeHtml(confirmation.confirmedBy || '-') +
+      ' (' +
+      escapeHtml(confirmation.confirmedAt || '-') +
+      ')' +
+      (confirmation.note ? ' · ' + escapeHtml(confirmation.note) : '') +
+      '</span>'
+    );
+  }
+
   function renderPlanProgressModal() {
     const batch = findBatchById(state.activeBatchId);
     if (!batch) return;
     const stats = computeBatchStats(batch);
     updateExportButtonsForDevice();
     if (dom.progressExportPrimaryBtn) dom.progressExportPrimaryBtn.disabled = false;
-    if (dom.progressExportEmailBtn) dom.progressExportEmailBtn.disabled = false;
+    if (dom.progressExportEmailBtn) dom.progressExportEmailBtn.disabled = !isAdmin();
 
     dom.planProgressModalTitle.textContent = formatBatchLabel(batch) + ' 현황';
     dom.progressModalSummary.textContent =
-      '총 입고 ' +
-      formatNumber(stats.totalActualQty) +
+      '상태: ' +
+      stats.status +
+      ' · 정상입고 ' +
+      formatNumber(stats.normalActualQty) +
       ' / 예정 ' +
       formatNumber(stats.totalPlannedQty) +
       '개 (' +
       stats.pct +
-      '%) · 완료 ' +
-      stats.completedItemCount +
-      '/' +
-      stats.itemCount +
-      '품목 · 예외 ' +
+      '%) · 예외 ' +
       stats.exceptionCount +
-      '건';
+      '건(' +
+      formatNumber(stats.exceptionTotalQty) +
+      '개) · 불일치 대기 ' +
+      stats.pendingDiscrepancyCount +
+      '건 (확정 ' +
+      stats.confirmedDiscrepancyCount +
+      '건)';
+
+    const renderExceptionItemHtml = function (ex) {
+      const r = ex.record;
+      const rightHtml = renderDiscrepancyConfirmActionHtml({
+        batchId: batch.batchId,
+        discrepancyKey: ex.discrepancyKey,
+        discrepancyType: '예외',
+        barcode: r.barcode,
+        productName: r.productName,
+        recordId: r.recordId || '',
+        confirmation: ex.confirmation,
+        isConfirmed: ex.isConfirmed,
+      });
+
+      return (
+        '<div class="progress-item-row">' +
+        '<div class="progress-item-btn">' +
+        '<div class="detail-main">' +
+        '<strong>' + escapeHtml(r.productName) + '</strong>' +
+        '<span class="detail-sub">예외 · 바코드: ' +
+        escapeHtml(r.barcode || '-') +
+        ' · 원수량 ' +
+        formatNumber(r.quantity) +
+        '개 · 팔레트 ' +
+        escapeHtml(r.palletNumber) +
+        '</span>' +
+        formatDiscrepancyMetaHtml(ex.confirmation) +
+        '</div>' +
+        '<div class="progress-item-right">' +
+        '<span class="badge badge-exception">예외 ' + formatNumber(r.quantity) + '개</span>' +
+        rightHtml +
+        '</div>' +
+        '</div>' +
+        '</div>'
+      );
+    };
+
+    const renderPlanItemHtml = function (st) {
+      let badgeHtml = '';
+      if (st.overQty > 0) {
+        badgeHtml = '<span class="badge badge-over">+' + formatNumber(st.overQty) + ' 과입고</span>';
+      } else if (st.isDone) {
+        badgeHtml = '<span class="badge badge-done">완료</span>';
+      } else {
+        badgeHtml = '<span class="badge badge-pallet">미입고 ' + formatNumber(st.remainingQty) + '</span>';
+      }
+
+      const discHtml = st.discrepancyType
+        ? renderDiscrepancyConfirmActionHtml({
+            batchId: batch.batchId,
+            discrepancyKey: st.discrepancyKey,
+            discrepancyType: st.discrepancyType,
+            barcode: st.plan.barcode,
+            productName: st.plan.productName,
+            recordId: '',
+            confirmation: st.confirmation,
+            isConfirmed: st.isConfirmed,
+          })
+        : '';
+
+      return (
+        '<div class="progress-item-row">' +
+        '<button type="button" class="progress-item-btn" data-pick-barcode="' + escapeHtml(st.plan.barcode) + '">' +
+        '<div class="detail-main">' +
+        '<strong>' + escapeHtml(st.plan.productName) + '</strong>' +
+        '<span class="detail-sub">' +
+        escapeHtml(st.plan.barcode) +
+        ' · 원입고 ' + formatNumber(st.receivedQty) + ' / 예정 ' + formatNumber(st.plan.plannedQty) + '개' +
+        '</span>' +
+        formatDiscrepancyMetaHtml(st.confirmation) +
+        '</div>' +
+        '<div class="progress-item-right">' +
+        badgeHtml +
+        discHtml +
+        '</div>' +
+        '</button>' +
+        '</div>'
+      );
+    };
 
     if (state.progressFilter === 'exception') {
-      if (stats.exceptionRecords.length === 0) {
+      if (stats.exceptionItems.length === 0) {
         dom.planProgressItemList.innerHTML = '<div class="empty-state">예외 입고 내역이 없습니다.</div>';
         return;
       }
-      dom.planProgressItemList.innerHTML = stats.exceptionRecords
-        .map(function (r) {
-          return (
-            '<div class="progress-item-btn">' +
-            '<div class="detail-main">' +
-            '<strong>' + escapeHtml(r.productName) + '</strong>' +
-            '<span class="detail-sub">바코드: ' + escapeHtml(r.barcode || '-') + ' · 팔레트 ' + escapeHtml(r.palletNumber) + '</span>' +
-            '</div>' +
-            '<span class="badge badge-exception">예외 ' + formatNumber(r.quantity) + '개</span>' +
-            '</div>'
-          );
-        })
-        .join('');
+      dom.planProgressItemList.innerHTML = stats.exceptionItems.map(renderExceptionItemHtml).join('');
+      return;
+    }
+
+    if (state.progressFilter === 'discrepancy') {
+      const discPlans = stats.itemStats.filter(function (st) {
+        return Boolean(st.discrepancyType);
+      });
+      if (discPlans.length === 0 && stats.exceptionItems.length === 0) {
+        dom.planProgressItemList.innerHTML = '<div class="empty-state">과입고·미입고·예외 불일치 항목이 없습니다.</div>';
+        return;
+      }
+      dom.planProgressItemList.innerHTML =
+        discPlans.map(renderPlanItemHtml).join('') + stats.exceptionItems.map(renderExceptionItemHtml).join('');
       return;
     }
 
@@ -1067,36 +1635,150 @@
       return true;
     });
 
-    if (filteredItems.length === 0) {
+    const extraExceptions = state.progressFilter === 'all' ? stats.exceptionItems : [];
+    if (filteredItems.length === 0 && extraExceptions.length === 0) {
       dom.planProgressItemList.innerHTML = '<div class="empty-state">해당 상태의 품목이 없습니다.</div>';
       return;
     }
 
-    dom.planProgressItemList.innerHTML = filteredItems
-      .map(function (st) {
-        let badgeHtml = '';
-        if (st.overQty > 0) {
-          badgeHtml = '<span class="badge badge-over">+' + formatNumber(st.overQty) + ' 초과</span>';
-        } else if (st.isDone) {
-          badgeHtml = '<span class="badge badge-done">완료</span>';
-        } else {
-          badgeHtml = '<span class="badge badge-pallet">잔여 ' + formatNumber(st.remainingQty) + '</span>';
-        }
+    dom.planProgressItemList.innerHTML =
+      filteredItems.map(renderPlanItemHtml).join('') + extraExceptions.map(renderExceptionItemHtml).join('');
+  }
 
-        return (
-          '<button type="button" class="progress-item-btn" data-pick-barcode="' + escapeHtml(st.plan.barcode) + '">' +
-          '<div class="detail-main">' +
-          '<strong>' + escapeHtml(st.plan.productName) + '</strong>' +
-          '<span class="detail-sub">' +
-          escapeHtml(st.plan.barcode) +
-          ' · 입고 ' + formatNumber(st.receivedQty) + ' / 예정 ' + formatNumber(st.plan.plannedQty) + '개' +
-          '</span>' +
-          '</div>' +
-          badgeHtml +
-          '</button>'
-        );
-      })
-      .join('');
+  /* ======================== 불일치 확정 모달 (관리자 전용) ======================== */
+  function openDiscrepancyConfirmModal(req) {
+    if (!isAdmin()) {
+      showToast('불일치 확정은 관리자만 수행할 수 있습니다.', 'error');
+      return;
+    }
+    const batch = findBatchById(req.batchId);
+    if (!batch) {
+      showToast('대상 차수 정보를 찾을 수 없습니다.', 'error');
+      return;
+    }
+
+    const stats = computeBatchStats(batch);
+    let origPlanned = 0;
+    let origActual = 0;
+    let productName = req.productName || '';
+    let barcode = req.barcode || '';
+    let existing = null;
+
+    if (req.discrepancyType === '예외') {
+      const foundEx = stats.exceptionItems.find(function (ex) {
+        return ex.discrepancyKey === req.discrepancyKey;
+      });
+      if (!foundEx) {
+        showToast('대상 예외 입고 내역을 찾을 수 없습니다.', 'error');
+        return;
+      }
+      if (!foundEx.record.recordId) {
+        showToast('시트 저장이 완료된 뒤 확정해 주세요.', 'info');
+        return;
+      }
+      origPlanned = 0;
+      origActual = Number(foundEx.record.quantity) || 0;
+      productName = foundEx.record.productName;
+      barcode = foundEx.record.barcode;
+      existing = foundEx.confirmation;
+    } else {
+      const foundPlan = stats.itemStats.find(function (st) {
+        return st.discrepancyKey === req.discrepancyKey;
+      });
+      if (!foundPlan) {
+        showToast('대상 예정 품목을 찾을 수 없습니다.', 'error');
+        return;
+      }
+      origPlanned = Number(foundPlan.plan.plannedQty) || 0;
+      origActual = Number(foundPlan.receivedQty) || 0;
+      productName = foundPlan.plan.productName;
+      barcode = foundPlan.plan.barcode;
+      existing = foundPlan.confirmation;
+    }
+
+    state.confirmingDiscrepancy = {
+      batchId: batch.batchId,
+      discrepancyKey: req.discrepancyKey,
+      discrepancyType: req.discrepancyType,
+      barcode: barcode,
+      productName: productName,
+      recordId: req.recordId || '',
+    };
+
+    dom.discrepancySummaryTitle.textContent = '[' + req.discrepancyType + '] ' + productName;
+    dom.discrepancySummaryMeta.textContent =
+      formatBatchLabel(batch) +
+      ' · 바코드 ' +
+      (barcode || '-') +
+      ' · 원래 예정 ' +
+      formatNumber(origPlanned) +
+      '개 / 원래 실입고 ' +
+      formatNumber(origActual) +
+      '개';
+    dom.discrepancyConfirmedQty.value = String(
+      existing && existing.status === '확정' ? existing.confirmedQty : origActual
+    );
+    dom.discrepancyNote.value = existing && existing.note ? existing.note : '';
+
+    dom.saveDiscrepancyConfirmBtn.disabled = false;
+    dom.saveDiscrepancyConfirmBtn.textContent = existing && existing.status === '확정' ? '확정 수정 저장' : '확정 저장';
+    dom.discrepancyConfirmModal.hidden = false;
+  }
+
+  function closeDiscrepancyConfirmModal() {
+    if (state.isSavingDiscrepancy) return;
+    state.confirmingDiscrepancy = null;
+    dom.discrepancyConfirmModal.hidden = true;
+  }
+
+  async function handleDiscrepancyConfirmSubmit(e) {
+    e.preventDefault();
+    if (state.isSavingDiscrepancy || !state.confirmingDiscrepancy) return;
+    if (!isAdmin()) {
+      showToast('불일치 확정은 관리자만 수행할 수 있습니다.', 'error');
+      return;
+    }
+
+    const confirmedQty = parseInt(dom.discrepancyConfirmedQty.value, 10);
+    const note = dom.discrepancyNote.value.trim();
+
+    if (!Number.isInteger(confirmedQty) || confirmedQty < 0) {
+      showToast('확정 수량은 0 이상의 정수로 입력해 주세요.', 'error');
+      dom.discrepancyConfirmedQty.focus();
+      return;
+    }
+
+    state.isSavingDiscrepancy = true;
+    dom.saveDiscrepancyConfirmBtn.disabled = true;
+    dom.saveDiscrepancyConfirmBtn.textContent = '확정 저장 중...';
+
+    try {
+      const target = state.confirmingDiscrepancy;
+      const res = await fetchJsonPost(state.apiUrl, {
+        action: 'confirmDiscrepancy',
+        batchId: target.batchId,
+        discrepancyKey: target.discrepancyKey,
+        discrepancyType: target.discrepancyType,
+        barcode: target.barcode,
+        productName: target.productName,
+        recordId: target.recordId,
+        confirmedQty: confirmedQty,
+        note: note,
+      });
+
+      if (res && res.appData) {
+        applyServerData(res.appData);
+      }
+      state.isSavingDiscrepancy = false;
+      closeDiscrepancyConfirmModal();
+      showToast('불일치 확정 완료: ' + target.productName + ' (' + formatNumber(confirmedQty) + '개)', 'success');
+    } catch (err) {
+      handleApiError(err, '불일치 확정 실패');
+    } finally {
+      state.isSavingDiscrepancy = false;
+      dom.saveDiscrepancyConfirmBtn.disabled = false;
+      dom.saveDiscrepancyConfirmBtn.textContent = '확정 저장';
+    }
   }
 
   /* ======================== 선택 차수 엑셀 내보내기 & 이메일 전송 ======================== */
@@ -1111,22 +1793,24 @@
 
   function updateExportButtonsForDevice() {
     const mobileMode = isMobileExportMode();
-    const primaryLabel = mobileMode ? '이메일 전송' : '엑셀 저장';
+    const admin = isAdmin();
+    const primaryLabel = mobileMode && admin ? '이메일 전송' : '엑셀 저장';
 
     if (dom.dashboardExportPrimaryBtn) {
       dom.dashboardExportPrimaryBtn.textContent = primaryLabel;
     }
     if (dom.progressExportPrimaryBtn) {
       dom.progressExportPrimaryBtn.textContent = primaryLabel;
-      dom.progressExportPrimaryBtn.title = mobileMode
-        ? '선택된 차수의 입고 현황 엑셀을 이메일로 전송합니다.'
-        : '선택된 차수의 입고 현황을 엑셀(.xlsx) 파일로 저장합니다.';
+      dom.progressExportPrimaryBtn.title =
+        mobileMode && admin
+          ? '선택된 차수의 입고 현황 엑셀을 이메일로 전송합니다.'
+          : '선택된 차수의 입고 현황을 엑셀(.xlsx) 파일로 저장합니다.';
     }
     if (dom.dashboardExportEmailBtn) {
-      dom.dashboardExportEmailBtn.hidden = mobileMode;
+      dom.dashboardExportEmailBtn.hidden = mobileMode || !admin;
     }
     if (dom.progressExportEmailBtn) {
-      dom.progressExportEmailBtn.hidden = mobileMode;
+      dom.progressExportEmailBtn.hidden = mobileMode || !admin;
     }
     if (dom.exportEmailDownloadBtn) {
       dom.exportEmailDownloadBtn.textContent = mobileMode ? '기기에 엑셀 저장' : 'PC에 엑셀 저장';
@@ -1304,12 +1988,12 @@
       [
         '총 예정수량',
         stats.totalPlannedQty,
-        '총 실입고수량',
-        stats.totalActualQty,
+        '정상 실입고수량',
+        stats.normalActualQty,
         '진행률',
         stats.pct + '%',
         '완료 품목',
-        stats.completedItemCount + ' / ' + stats.itemCount + '종',
+        stats.resolvedItemCount + ' / ' + stats.itemCount + '종',
       ],
       [
         '실입고 건수',
@@ -1322,7 +2006,21 @@
         stats.status,
       ],
       [],
-      ['구분', '바코드', '제품명', '예정수량', '실입고수량', '차이(입고-예정)', '상태', '적재 팔레트'],
+      [
+        '구분',
+        '바코드',
+        '제품명',
+        '예정수량',
+        '실입고수량',
+        '차이(입고-예정)',
+        '상태',
+        '불일치확정',
+        '확정수량',
+        '확정자',
+        '확정일시',
+        '확정비고',
+        '적재 팔레트',
+      ],
     ];
 
     const summaryDataStartRow = summaryRows.length;
@@ -1332,6 +2030,7 @@
       else if (st.isDone) itemStatus = '완료';
       else if (st.receivedQty > 0) itemStatus = '부분입고';
 
+      const cnf = st.confirmation;
       const palletKey = 'BC||' + String(st.plan.barcode || '').trim();
       summaryRows.push([
         '정상',
@@ -1341,21 +2040,33 @@
         st.receivedQty,
         st.receivedQty - st.plan.plannedQty,
         itemStatus,
+        st.discrepancyStatus || '-',
+        st.isConfirmed ? cnf.confirmedQty : '',
+        st.isConfirmed ? cnf.confirmedBy : '',
+        st.isConfirmed ? cnf.confirmedAt : '',
+        st.isConfirmed ? cnf.note : '',
         formatPalletBreakdown(palletBreakdownByKey.get(palletKey)),
       ]);
     });
 
-    exceptionGroups.forEach(function (ex) {
-      const palletKey = 'EX||' + ex.barcode + '||' + ex.productName;
+    stats.exceptionItems.forEach(function (ex) {
+      const r = ex.record;
+      const cnf = ex.confirmation;
+      const palletLabel = (r.palletNumber || '미지정') + (r.palletType ? '(' + r.palletType + ')' : '') + ' ' + formatNumber(r.quantity) + '개';
       summaryRows.push([
         '예외',
-        ex.barcode,
-        ex.productName,
+        String(r.barcode || ''),
+        r.productName,
         0,
-        ex.qty,
-        ex.qty,
+        Number(r.quantity) || 0,
+        Number(r.quantity) || 0,
         '예외입고',
-        formatPalletBreakdown(palletBreakdownByKey.get(palletKey)),
+        ex.discrepancyStatus,
+        ex.isConfirmed ? cnf.confirmedQty : '',
+        ex.isConfirmed ? cnf.confirmedBy : '',
+        ex.isConfirmed ? cnf.confirmedAt : '',
+        ex.isConfirmed ? cnf.note : '',
+        palletLabel,
       ]);
     });
 
@@ -1363,11 +2074,16 @@
     summaryRows.push([
       '합계',
       '',
-      '예정 ' + stats.itemCount + '품목' + (exceptionGroups.length > 0 ? ' · 예외 ' + exceptionGroups.length + '종' : ''),
+      '예정 ' + stats.itemCount + '품목' + (stats.exceptionCount > 0 ? ' · 예외 ' + stats.exceptionCount + '건' : ''),
       stats.totalPlannedQty,
-      stats.totalActualQty,
-      stats.totalActualQty - stats.totalPlannedQty,
+      stats.normalActualQty,
+      stats.normalActualQty - stats.totalPlannedQty,
       stats.pct + '%',
+      '대기 ' + stats.pendingDiscrepancyCount + ' / 확정 ' + stats.confirmedDiscrepancyCount,
+      '',
+      '',
+      '',
+      '',
       '총 ' + palletGroups.length + '개 팔레트',
     ]);
 
@@ -1383,6 +2099,11 @@
       { wch: 12 },
       { wch: 15 },
       { wch: 12 },
+      { wch: 14 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 19 },
+      { wch: 24 },
       { wch: 36 },
     ];
 
@@ -1456,7 +2177,7 @@
         '',
         '',
         actuals.length,
-        stats.totalActualQty,
+        stats.grandTotalActualQty,
         '총 ' + palletGroups.length + '개 팔레트',
       ]);
     }
@@ -1511,7 +2232,7 @@
       showToast('내보낼 입고 차수를 먼저 선택해 주세요.', 'error');
       return;
     }
-    if (isMobileExportMode()) {
+    if (isMobileExportMode() && isAdmin()) {
       openExportEmailModal(batchId);
     } else {
       exportBatchToExcelFile(batchId);
@@ -1554,6 +2275,10 @@
   }
 
   function openExportEmailModal(batchId) {
+    if (!isAdmin()) {
+      showToast('이메일 발송은 관리자만 사용할 수 있습니다.', 'error');
+      return;
+    }
     const batch = findBatchById(batchId);
     if (!batch) {
       showToast('내보낼 입고 차수를 먼저 선택해 주세요.', 'error');
@@ -1721,7 +2446,7 @@
         'success'
       );
     } catch (err) {
-      showToast('이메일 전송 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '이메일 전송 실패');
     } finally {
       state.isSendingExportEmail = false;
       dom.sendExportEmailBtn.disabled = false;
@@ -2078,7 +2803,7 @@
         'success'
       );
     } catch (err) {
-      showToast('업로드 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '업로드 실패');
     } finally {
       state.isUploadingPlan = false;
       dom.confirmUploadBtn.disabled = false;
@@ -2094,7 +2819,7 @@
       .map(computeBatchStats)
       .filter(function (s) {
         if (statusFilter === 'active' && s.status === '완료') return false;
-        if (statusFilter === 'done' && s.status !== '완료') return false;
+        if (statusFilter === 'done' && s.status !== '완료' && s.status !== '완료(불일치 대기)') return false;
         if (query) {
           const baseText = (s.batch.date + ' ' + s.batch.vendor + ' ' + s.batch.round).toLowerCase();
           const itemMatch = s.itemStats.some(function (st) {
@@ -2118,14 +2843,45 @@
       .map(function (s, idx) {
         const isOpen = state.openPlanBatchIds.has(s.batch.batchId) || (state.openPlanBatchIds.size === 0 && idx === 0);
         const statusClass =
-          s.status === '완료' ? 'badge-done' : s.status === '작업중' ? 'badge-working' : 'badge-vendor';
+          s.status === '완료'
+            ? 'badge-done'
+            : s.status === '완료(불일치 대기)'
+              ? 'badge-warn-done'
+              : s.status === '작업중'
+                ? 'badge-working'
+                : 'badge-vendor';
         const isActiveWork = s.batch.batchId === state.activeBatchId;
 
         const rowsHtml = s.itemStats
           .map(function (st) {
             let statusCell = '<span class="badge badge-pallet">잔여 ' + formatNumber(st.remainingQty) + '</span>';
-            if (st.overQty > 0) statusCell = '<span class="badge badge-over">+' + formatNumber(st.overQty) + ' 초과</span>';
+            if (st.overQty > 0) statusCell = '<span class="badge badge-over">+' + formatNumber(st.overQty) + ' 과입고</span>';
             else if (st.isDone) statusCell = '<span class="badge badge-done">완료</span>';
+
+            let discCell = '-';
+            if (st.discrepancyType) {
+              const confirmBtn =
+                '<button type="button" class="row-action-btn" data-plan-action="confirm-discrepancy" data-batch-id="' +
+                escapeHtml(s.batch.batchId) +
+                '" data-discrepancy-key="' +
+                escapeHtml(st.discrepancyKey) +
+                '" data-discrepancy-type="' +
+                escapeHtml(st.discrepancyType) +
+                '" data-barcode="' +
+                escapeHtml(st.plan.barcode) +
+                '" data-product-name="' +
+                escapeHtml(st.plan.productName) +
+                '">' +
+                (st.isConfirmed ? '재확정' : '확정') +
+                '</button>';
+              discCell =
+                (st.isConfirmed
+                  ? '<span class="badge badge-confirmed">확정 ' + formatNumber(st.confirmation.confirmedQty) + '개</span>'
+                  : '<span class="badge badge-pending-confirm">확인 대기</span>') +
+                ' ' +
+                confirmBtn +
+                formatDiscrepancyMetaHtml(st.confirmation);
+            }
 
             return (
               '<tr>' +
@@ -2134,6 +2890,7 @@
               '<td class="col-right">' + formatNumber(st.plan.plannedQty) + '</td>' +
               '<td class="col-right">' + formatNumber(st.receivedQty) + '</td>' +
               '<td>' + statusCell + '</td>' +
+              '<td>' + discCell + '</td>' +
               '<td class="col-center">' +
               '<span class="row-actions">' +
               '<button type="button" class="row-action-btn" data-plan-action="edit-item" data-plan-key="' + escapeHtml(st.plan._planKey) + '">수정</button>' +
@@ -2145,6 +2902,60 @@
           })
           .join('');
 
+        let exceptionSectionHtml = '';
+        if (s.exceptionItems.length > 0) {
+          const exRowsHtml = s.exceptionItems
+            .map(function (ex) {
+              const r = ex.record;
+              const confirmBtn =
+                '<button type="button" class="row-action-btn" data-plan-action="confirm-discrepancy" data-batch-id="' +
+                escapeHtml(s.batch.batchId) +
+                '" data-discrepancy-key="' +
+                escapeHtml(ex.discrepancyKey) +
+                '" data-discrepancy-type="예외" data-barcode="' +
+                escapeHtml(r.barcode || '') +
+                '" data-product-name="' +
+                escapeHtml(r.productName || '') +
+                '" data-record-id="' +
+                escapeHtml(r.recordId || '') +
+                '">' +
+                (ex.isConfirmed ? '재확정' : '확정') +
+                '</button>';
+              return (
+                '<tr>' +
+                '<td><code>' + escapeHtml(r.barcode || '-') + '</code></td>' +
+                '<td><strong>' + escapeHtml(r.productName) + '</strong></td>' +
+                '<td>' + escapeHtml(r.palletNumber || '-') + '</td>' +
+                '<td class="col-right">' + formatNumber(r.quantity) + '</td>' +
+                '<td>' +
+                (ex.isConfirmed
+                  ? '<span class="badge badge-confirmed">확정 ' + formatNumber(ex.confirmation.confirmedQty) + '개</span>'
+                  : '<span class="badge badge-pending-confirm">확인 대기</span>') +
+                ' ' +
+                confirmBtn +
+                formatDiscrepancyMetaHtml(ex.confirmation) +
+                '</td>' +
+                '</tr>'
+              );
+            })
+            .join('');
+
+          exceptionSectionHtml =
+            '<div class="plan-exception-section">' +
+            '<p class="plan-exception-title">예외 입고 (미등록 품목) · ' +
+            s.exceptionItems.length +
+            '건 (' +
+            formatNumber(s.exceptionTotalQty) +
+            '개)</p>' +
+            '<div class="plan-table-wrap">' +
+            '<table class="plan-table">' +
+            '<thead><tr><th>바코드</th><th>제품명</th><th>팔레트</th><th class="col-right">원수량</th><th>불일치 확정</th></tr></thead>' +
+            '<tbody>' + exRowsHtml + '</tbody>' +
+            '</table>' +
+            '</div>' +
+            '</div>';
+        }
+
         return (
           '<div class="plan-batch-card' + (isOpen ? ' is-open' : '') + '" data-batch-id="' + escapeHtml(s.batch.batchId) + '">' +
           '<div class="plan-batch-head" data-plan-action="toggle-batch" data-batch-id="' + escapeHtml(s.batch.batchId) + '">' +
@@ -2153,10 +2964,11 @@
           '<span class="plan-batch-title">' + escapeHtml(formatBatchLabel(s.batch)) + '</span>' +
           '<span class="badge ' + statusClass + '">' + escapeHtml(s.status) + '</span>' +
           (isActiveWork ? '<span class="badge badge-type">현재 작업중</span>' : '') +
-          (s.exceptionCount > 0 ? '<span class="badge badge-exception">예외 ' + s.exceptionCount + '건</span>' : '') +
+          (s.exceptionCount > 0 ? '<span class="badge badge-exception">예외 ' + s.exceptionCount + '건(' + formatNumber(s.exceptionTotalQty) + '개)</span>' : '') +
+          (s.pendingOverAndExCount > 0 ? '<span class="badge badge-pending-confirm">불일치 대기 ' + s.pendingOverAndExCount + '건</span>' : '') +
           '</div>' +
           '<div class="plan-batch-meta">' +
-          '품목 ' + s.itemCount + '종 · 입고 ' + formatNumber(s.totalActualQty) + ' / 예정 ' + formatNumber(s.totalPlannedQty) + '개 (' + s.pct + '%)' +
+          '품목 ' + s.resolvedItemCount + '/' + s.itemCount + '종 · 정상입고 ' + formatNumber(s.normalActualQty) + ' / 예정 ' + formatNumber(s.totalPlannedQty) + '개 (' + s.pct + '%)' +
           (s.batch.createdAt ? ' · 등록 ' + escapeHtml(s.batch.createdAt) : '') +
           '</div>' +
           '</div>' +
@@ -2170,10 +2982,11 @@
           '<div class="plan-batch-body">' +
           '<div class="plan-table-wrap">' +
           '<table class="plan-table">' +
-          '<thead><tr><th>바코드</th><th>제품명</th><th class="col-right">예정수량</th><th class="col-right">실입고</th><th>상태</th><th class="col-center">관리</th></tr></thead>' +
+          '<thead><tr><th>바코드</th><th>제품명</th><th class="col-right">예정수량</th><th class="col-right">실입고</th><th>상태</th><th>불일치 확정</th><th class="col-center">관리</th></tr></thead>' +
           '<tbody>' + rowsHtml + '</tbody>' +
           '</table>' +
           '</div>' +
+          exceptionSectionHtml +
           '</div>' +
           '</div>'
         );
@@ -2223,6 +3036,18 @@
     if (action === 'edit-item') {
       const item = findPlanItemByKey(actionEl.dataset.planKey);
       if (item) openEditPlanItemModal(item);
+      return;
+    }
+
+    if (action === 'confirm-discrepancy') {
+      openDiscrepancyConfirmModal({
+        batchId: actionEl.dataset.batchId || '',
+        discrepancyKey: actionEl.dataset.discrepancyKey || '',
+        discrepancyType: actionEl.dataset.discrepancyType || '',
+        barcode: actionEl.dataset.barcode || '',
+        productName: actionEl.dataset.productName || '',
+        recordId: actionEl.dataset.recordId || '',
+      });
       return;
     }
 
@@ -2295,7 +3120,7 @@
       closeEditPlanItemModal();
       showToast('입고 리스트 품목을 수정했습니다.', 'success');
     } catch (err) {
-      showToast('수정 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '수정 실패');
     } finally {
       state.isSavingPlanEdit = false;
       dom.saveEditPlanItemBtn.disabled = false;
@@ -2331,7 +3156,7 @@
       if (res && res.appData) applyServerData(res.appData);
       showToast('품목을 삭제했습니다.', 'success');
     } catch (err) {
-      showToast('삭제 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '삭제 실패');
     }
   }
 
@@ -2405,7 +3230,7 @@
         'success'
       );
     } catch (err) {
-      showToast('차수 삭제 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '차수 삭제 실패');
       dom.deletePlanOnlyBtn.disabled = false;
       dom.deletePlanAndActualBtn.disabled = false;
     }
@@ -2638,6 +3463,10 @@
     updateApiBanner();
     closeSettingsModal();
     showToast('API 주소를 저장했습니다.', 'success');
+    if (!state.authToken) {
+      openLoginModal('');
+      return;
+    }
     loadAppData(true);
     if (syncQueue.failed.length > 0) retryFailedItems();
   }
@@ -2669,11 +3498,15 @@
   }
 
   async function fetchJsonPost(baseUrl, payloadObj) {
+    const bodyObj = Object.assign({}, payloadObj || {});
+    if (bodyObj.token === undefined && state.authToken) {
+      bodyObj.token = state.authToken;
+    }
     const response = await fetch(baseUrl, {
       method: 'POST',
       redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payloadObj),
+      body: JSON.stringify(bodyObj),
     });
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const text = await response.text();
@@ -2681,10 +3514,12 @@
     try {
       data = JSON.parse(text);
     } catch (e) {
-      throw new Error('서버 응답을 해석할 수 없습니다. Apps Script v2.0 배포 여부를 확인하세요.');
+      throw new Error('서버 응답을 해석할 수 없습니다. Apps Script 최신 배포 여부를 확인하세요.');
     }
     if (!data || data.ok === false) {
-      throw new Error((data && data.error) || '시트 처리에 실패했습니다.');
+      const err = new Error((data && data.error) || '시트 처리에 실패했습니다.');
+      if (data && data.code) err.code = data.code;
+      throw err;
     }
     return data;
   }
@@ -2692,6 +3527,10 @@
   /* ======================== 탭 전환 & 팔레트 타입 ======================== */
   function switchTab(tabName) {
     if (!dom.tabPanels[tabName]) return;
+    if (tabName === 'plan' && !isAdmin()) {
+      showToast('입고 리스트 관리는 관리자 전용 메뉴입니다.', 'error');
+      return;
+    }
     state.activeTab = tabName;
 
     Object.keys(dom.tabPanels).forEach(function (key) {
@@ -2783,16 +3622,25 @@
 
   async function loadAppData(showFeedback) {
     if (state.isSyncing || !state.apiUrl) return;
+    if (!state.authToken) {
+      openLoginModal('');
+      return;
+    }
     state.isSyncing = true;
     dom.refreshBtn.classList.add('is-spinning');
 
     try {
-      const res = await fetchJsonGet(state.apiUrl, 'getData');
+      const res = await fetchJsonPost(state.apiUrl, { action: 'getData' });
       applyServerData(res);
       if (showFeedback) showToast('시트 데이터를 최신으로 동기화했습니다.', 'success');
     } catch (err) {
-      dom.syncStatusText.textContent = '동기화 실패 · ⚙ 주소 확인';
-      showToast('데이터 조회 실패: ' + extractErrorMessage(err), 'error');
+      if (isAuthRejectedError(err)) {
+        clearAuthSession(extractErrorMessage(err));
+        showToast(extractErrorMessage(err), 'error');
+      } else {
+        dom.syncStatusText.textContent = '동기화 실패 · ⚙ 주소 확인';
+        showToast('데이터 조회 실패: ' + extractErrorMessage(err), 'error');
+      }
     } finally {
       state.isSyncing = false;
       dom.refreshBtn.classList.remove('is-spinning');
@@ -2802,6 +3650,11 @@
   function applyServerData(res) {
     if (!res) return;
     state.today = res.today || getLocalKstToday();
+
+    if (res.user && res.user.role) {
+      state.user = res.user;
+      applyRoleUI();
+    }
 
     const serverRecords = (Array.isArray(res.records) ? res.records : []).map(function (r) {
       return assignUid(Object.assign({ syncStatus: 'synced' }, r));
@@ -2816,6 +3669,7 @@
       return Object.assign({ _planKey: 'p_' + (p.rowNumber || idx) + '_' + p.barcode }, p);
     });
     state.batches = Array.isArray(res.batches) ? res.batches : [];
+    state.discrepancies = Array.isArray(res.discrepancies) ? res.discrepancies : [];
 
     // 저장된 작업 차수가 삭제되었는지 검증 후 자동 복원/해제
     if (state.activeBatchId && !findBatchById(state.activeBatchId)) {
@@ -2832,6 +3686,10 @@
     state.lastSyncedAt = res.updatedAt || getLocalTimeStr();
     updateQueueIndicators();
     renderAllViews();
+
+    if (state.authToken && syncQueue.pending.length > 0 && !syncQueue.isFlushing) {
+      flushSaveQueue();
+    }
   }
 
   function renderAllViews() {
@@ -2991,16 +3849,18 @@
     dom.barcodeInput.focus();
 
     syncQueue.pending.push(payload);
+    persistSyncQueue();
     updateQueueIndicators();
     flushSaveQueue();
   }
 
   async function flushSaveQueue() {
-    if (syncQueue.isFlushing || syncQueue.pending.length === 0 || !state.apiUrl) return;
+    if (syncQueue.isFlushing || syncQueue.pending.length === 0 || !state.apiUrl || !state.authToken) return;
 
     const batch = syncQueue.pending.splice(0, syncQueue.pending.length);
     syncQueue.inFlight = batch;
     syncQueue.isFlushing = true;
+    persistSyncQueue();
     updateQueueIndicators();
 
     try {
@@ -3008,28 +3868,28 @@
       applySavedBatchMetadata(batch, res && res.records);
       syncQueue.inFlight = [];
       syncQueue.isFlushing = false;
+      persistSyncQueue();
       state.lastSyncedAt = (res && res.updatedAt) || getLocalTimeStr();
       updateQueueIndicators();
-      renderRecentInbound();
-      if (state.activeTab === 'dashboard') renderDashboard();
-      if (state.activeTab === 'history') renderHistory();
+      renderAllViews();
       flushSaveQueue();
     } catch (err) {
       markBatchStatus(batch, 'failed');
       syncQueue.failed = syncQueue.failed.concat(batch);
       syncQueue.inFlight = [];
       syncQueue.isFlushing = false;
+      persistSyncQueue();
       updateQueueIndicators();
       renderRecentInbound();
-      showToast('시트 저장 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '시트 저장 실패');
     }
   }
 
   function applySavedBatchMetadata(batch, savedRecords) {
-    const rowByClientId = new Map();
+    const savedByClientId = new Map();
     if (Array.isArray(savedRecords)) {
       savedRecords.forEach(function (sr) {
-        if (sr && sr.clientId && sr.rowNumber) rowByClientId.set(sr.clientId, sr.rowNumber);
+        if (sr && sr.clientId) savedByClientId.set(sr.clientId, sr);
       });
     }
     const idSet = new Set(
@@ -3040,7 +3900,16 @@
     state.records.forEach(function (r) {
       if (r.clientId && idSet.has(r.clientId)) {
         r.syncStatus = 'synced';
-        if (rowByClientId.has(r.clientId)) r.rowNumber = rowByClientId.get(r.clientId);
+        const sr = savedByClientId.get(r.clientId);
+        if (sr) {
+          if (sr.rowNumber) r.rowNumber = sr.rowNumber;
+          if (sr.recordId) r.recordId = sr.recordId;
+          if (sr.inboundType) r.inboundType = sr.inboundType;
+          if (sr.createdBy !== undefined) r.createdBy = sr.createdBy;
+          if (sr.createdAt !== undefined) r.createdAt = sr.createdAt;
+          if (sr.updatedBy !== undefined) r.updatedBy = sr.updatedBy;
+          if (sr.updatedAt !== undefined) r.updatedAt = sr.updatedAt;
+        }
       }
     });
   }
@@ -3051,9 +3920,14 @@
       openSettingsModal();
       return;
     }
+    if (!state.authToken) {
+      openLoginModal('');
+      return;
+    }
     const toRetry = syncQueue.failed.splice(0, syncQueue.failed.length);
     markBatchStatus(toRetry, 'pending');
     syncQueue.pending = syncQueue.pending.concat(toRetry);
+    persistSyncQueue();
     updateQueueIndicators();
     renderRecentInbound();
     flushSaveQueue();
@@ -3176,6 +4050,25 @@
     else if (action === 'delete') handleDeleteRecord(record);
   }
 
+  function updateEditBarcodeTypeHint(record) {
+    if (!dom.editBarcodeTypeHint) return;
+    if (!record || !record.batchId || !findBatchById(record.batchId)) {
+      dom.editBarcodeTypeHint.hidden = true;
+      dom.editBarcodeTypeHint.textContent = '';
+      return;
+    }
+    const bc = dom.editBarcode.value.trim();
+    const matched = findMatchedPlanItem(record.batchId, bc);
+    dom.editBarcodeTypeHint.hidden = false;
+    if (matched) {
+      dom.editBarcodeTypeHint.className = 'edit-type-hint is-normal';
+      dom.editBarcodeTypeHint.textContent = '구분 판별: 정상 (예정 품목 일치 · ' + matched.productName + ')';
+    } else {
+      dom.editBarcodeTypeHint.className = 'edit-type-hint is-exception';
+      dom.editBarcodeTypeHint.textContent = '구분 판별: 예외 (해당 차수 입고 리스트에 없는 바코드)';
+    }
+  }
+
   function openEditModal(record) {
     state.editingUid = record._uid;
     dom.editBarcode.value = record.barcode || '';
@@ -3195,6 +4088,7 @@
     }
     clearEditCustomTypeError();
     syncEditPalletTypeUI(false);
+    updateEditBarcodeTypeHint(record);
 
     dom.saveEditBtn.disabled = false;
     dom.saveEditBtn.textContent = '수정 저장';
@@ -3235,6 +4129,12 @@
       return;
     }
 
+    const prevInboundType = record.inboundType || '정상';
+    let nextInboundType = prevInboundType;
+    if (record.batchId && findBatchById(record.batchId)) {
+      nextInboundType = findMatchedPlanItem(record.batchId, barcode) ? '정상' : '예외';
+    }
+
     const updated = {
       productName: productName,
       quantity: quantity,
@@ -3244,7 +4144,7 @@
       vendor: vendor,
       barcode: barcode,
       batchId: record.batchId || '',
-      inboundType: record.inboundType || '정상',
+      inboundType: nextInboundType,
     };
 
     if (record.syncStatus === 'failed') {
@@ -3253,6 +4153,7 @@
         return f.clientId === record.clientId;
       });
       if (failedItem) Object.assign(failedItem, updated);
+      persistSyncQueue();
       rebuildLocalMeta();
       renderAllViews();
       closeEditModal();
@@ -3267,12 +4168,14 @@
     try {
       const res = await fetchJsonPost(state.apiUrl, {
         action: 'update',
+        recordId: record.recordId || '',
         rowNumber: record.rowNumber || 0,
         original: snapshotRecord(record),
         updated: updated,
       });
 
-      Object.assign(record, updated);
+      const serverRec = res && res.record ? res.record : updated;
+      Object.assign(record, serverRec);
       if (res && res.rowNumber) record.rowNumber = res.rowNumber;
       record.syncStatus = 'synced';
       state.lastSyncedAt = (res && res.updatedAt) || getLocalTimeStr();
@@ -3281,9 +4184,13 @@
       updateQueueIndicators();
       renderAllViews();
       closeEditModal();
-      showToast('입고 내역을 수정했습니다.', 'success');
+      const changedNote =
+        prevInboundType !== record.inboundType
+          ? ' (구분 재판별: ' + prevInboundType + ' → ' + record.inboundType + ')'
+          : '';
+      showToast('입고 내역을 수정했습니다.' + changedNote, 'success');
     } catch (err) {
-      showToast('수정 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '수정 실패');
     } finally {
       state.isSavingEdit = false;
       dom.saveEditBtn.disabled = false;
@@ -3309,6 +4216,7 @@
       state.records = state.records.filter(function (r) {
         return r._uid !== record._uid;
       });
+      persistSyncQueue();
       rebuildLocalMeta();
       updateQueueIndicators();
       renderAllViews();
@@ -3319,6 +4227,7 @@
     try {
       const res = await fetchJsonPost(state.apiUrl, {
         action: 'delete',
+        recordId: record.recordId || '',
         rowNumber: record.rowNumber || 0,
         original: snapshotRecord(record),
       });
@@ -3337,14 +4246,15 @@
       rebuildLocalMeta();
       updateQueueIndicators();
       renderAllViews();
-      showToast('입고 내역을 삭제했습니다.', 'success');
+      showToast('입고 내역을 삭제했습니다. (삭제기록 보관)', 'success');
     } catch (err) {
-      showToast('삭제 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '삭제 실패');
     }
   }
 
   function snapshotRecord(r) {
     return {
+      recordId: r.recordId || '',
       productName: r.productName || '',
       quantity: Number(r.quantity) || 0,
       date: r.date || '',
@@ -3407,6 +4317,10 @@
   }
 
   function openDeleteBatchActualsModal() {
+    if (!isAdmin()) {
+      showToast('차수 내역 전체 삭제는 관리자만 사용할 수 있습니다.', 'error');
+      return;
+    }
     const targetBatchId = resolveDeletableRecentBatchId();
     if (!targetBatchId) {
       showToast('특정 차수를 선택해야 전체 삭제할 수 있습니다.', 'error');
@@ -3532,6 +4446,7 @@
       state.records = state.records.filter(function (r) {
         return !(r.batchId === batchId && r.syncStatus === 'failed');
       });
+      persistSyncQueue();
       rebuildLocalMeta();
       if (batchId === state.activeBatchId && dom.autoPalletToggle.checked) {
         applyNextPalletNumber(false);
@@ -3567,6 +4482,7 @@
       state.records = state.records.filter(function (r) {
         return !(r.batchId === batchId && r.syncStatus === 'failed');
       });
+      persistSyncQueue();
 
       if (res && res.appData) {
         applyServerData(res.appData);
@@ -3589,7 +4505,7 @@
       closeDeleteBatchActualsModal();
       showToast('차수 실입고 내역 ' + formatNumber(totalDeleted) + '건을 전체 삭제했습니다.', 'success');
     } catch (err) {
-      showToast('차수 내역 전체 삭제 실패: ' + extractErrorMessage(err), 'error');
+      handleApiError(err, '차수 내역 전체 삭제 실패');
     } finally {
       state.isDeletingBatchActuals = false;
       dom.confirmDeleteBatchActualsBtn.disabled = false;
@@ -3998,6 +4914,12 @@
 
     const barcodeSubMobile = r.barcode ? '<div class="history-barcode-sub">' + escapeHtml(r.barcode) + '</div>' : '';
     const barcodeSubPc = r.barcode ? '<span class="pc-cell-barcode">' + escapeHtml(r.barcode) + '</span>' : '';
+    const auditParts = [];
+    if (r.createdBy) auditParts.push('등록 ' + r.createdBy);
+    if (r.updatedBy) auditParts.push('수정 ' + r.updatedBy);
+    const auditText = auditParts.join(' · ');
+    const auditMobileHtml = auditText ? ' <span class="audit-meta">(' + escapeHtml(auditText) + ')</span>' : '';
+    const auditPcHtml = auditText ? '<span class="pc-cell-audit">' + escapeHtml(auditText) + '</span>' : '';
 
     return (
       '<article class="history-card">' +
@@ -4017,7 +4939,7 @@
       statusBadge +
       '</div>' +
       '<div class="history-foot">' +
-      '<span>입고일: ' + escapeHtml(r.date || '-') + '</span>' +
+      '<span>입고일: ' + escapeHtml(r.date || '-') + auditMobileHtml + '</span>' +
       actionsHtml +
       '</div>' +
       '</div>' +
@@ -4026,6 +4948,7 @@
       '<div class="pc-cell-product">' +
       '<div class="pc-cell-product-top"><span class="pc-cell-product-text" title="' + escapeHtml(r.productName) + '">' + escapeHtml(r.productName) + '</span>' + exceptionBadge + statusBadge + '</div>' +
       barcodeSubPc +
+      auditPcHtml +
       '</div>' +
       '<span class="pc-cell-pallet" title="' + escapeHtml(r.palletNumber || '-') + '">' + escapeHtml(r.palletNumber || '-') + '</span>' +
       '<span>' + (typeBadge || '-') + '</span>' +
@@ -4433,8 +5356,10 @@
 
   function extractErrorMessage(err) {
     if (!err) return '오류가 발생했습니다.';
-    if (typeof err === 'string') return err;
-    return err.message || '요청 처리 중 오류가 발생했습니다.';
+    const raw = typeof err === 'string' ? err : err.message || '요청 처리 중 오류가 발생했습니다.';
+    return String(raw)
+      .replace(/^Error:\s*/i, '')
+      .replace(/^\[(UNAUTHORIZED|FORBIDDEN|AUTH_NOT_CONFIGURED|AUTH_CONFIG_ERROR)\]\s*/, '');
   }
 
   let toastTimer = null;
